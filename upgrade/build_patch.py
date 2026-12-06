@@ -10,6 +10,20 @@ import re
 import subprocess
 
 EXTENSION_BASE = 0x30000
+# Local elapsed-tick comparisons in the two tile-turn routines and the return
+# walk. Keep the shared clock, wheel curve, and all sprite positions unchanged.
+VANNA_WAITS = (
+    (0x24d2, 8, 'walk right'),
+    (0x2504, 16, 'right-facing turn pose'),
+    (0x25c3, 64, 'right-facing tile turn'),
+    (0x266e, 8, 'walk left'),
+    (0x26a0, 32, 'left-facing turn pose'),
+    (0x2743, 64, 'left-facing tile turn'),
+    (0x2784, 8, 'return left'),
+    (0x27b4, 8, 'left home pose'),
+    (0x27ef, 8, 'return right'),
+    (0x281e, 8, 'right home pose'),
+)
 STRENGTH_ORIGINAL = 'b8020050b8be2850ff366a28e8688e83c406b8200050b8987c50ff366a28e8568e83c406e88535a302482bc050b80200995250ff'
 
 
@@ -115,6 +129,13 @@ def build(original_path, output_path, assembler):
     patch(image, 0x07b9,
           '83 FE 2D 75 03 E9 89 00 83 FE 27 75 03 E9 81 00 83 FE 20 74 7C',
           bytes.fromhex('83 FE 41 73 03 E9 89 00 83 FE 5A 76 08 E9 81 00 90 90 90 90 90'))
+    # Double Vanna's walk and letter-turn speed by halving only her elapsed
+    # thresholds. The final turn wait includes the preceding pose wait, so both
+    # thresholds must be halved to retain the same animation proportions.
+    for address, ticks, _description in VANNA_WAITS:
+        expected = b'\x3d' + struct.pack('<H', ticks) + b'\x7c\xf8'
+        replacement = b'\x3d' + struct.pack('<H', ticks // 2) + b'\x7c\xf8'
+        patch(image, address, expected.hex(), replacement)
     # Modern bonus: free RSTLNE before picking three new consonants and one
     # new vowel. E is rejected by the original five-vowel discriminator.
     patch(image, 0x21bd, 'E8 36 20', b'\xe8'+struct.pack('<h',0x0e84-0x21c0))

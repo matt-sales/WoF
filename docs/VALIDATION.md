@@ -6,6 +6,7 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 
 - PE32 x86 / Windows 5.01 header and explicit legacy system API import audit.
 - 1,038 deterministic instruction comparisons against Unicorn, checking registers, defined flags and memory.
+- Twelve Vanna machine-code scenarios verify exactly half the walk/turn/return ticks with identical frames, glyph calls and final positions in both directions. A local comparison with the previous patched engine found exactly ten changed wait bytes; every other engine byte was identical.
 - Nine DOS heap fixtures cover allocation, free/reuse, grow/shrink, invalid blocks, double-free and out-of-memory behavior.
 - 17 CSV fixtures against the reference parser, including the installed collection, quoting/BOM/multiline fields, invalid input, categories and the 100,000-row boundary.
 - Shared history persistence, normalized-answer identity across edits/reordering/category changes, duplicate suppression, exhaustion and retained cycles.

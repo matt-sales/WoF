@@ -9,6 +9,7 @@ The original game executable and graphics are required for a local build and are
 - Share seen-answer history across players and Windows accounts on the same computer.
 - Give RSTLNE in the bonus round, followed by three other consonants and one other vowel.
 - Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins.
+- Run Vanna's walking, letter turns and return walk at twice the original speed.
 - Correct the detached pixel in both front-facing Vanna sprites.
 
 ## Play and edit puzzles
