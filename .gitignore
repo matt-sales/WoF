@@ -1,0 +1,17 @@
+# Local game data, originals, user puzzles and installed dependencies.
+*.exe
+*.dat
+*.zip
+*.dll
+PUZZLES.CSV
+new-puzzles.csv
+backup-*/
+upgrade/build/
+upgrade/libs/
+upgrade/dosbox/
+upgrade/ANSWERS.*
+upgrade/PUZZLES.*
+upgrade/CATEGORIES.csv
+__pycache__/
+*.py[cod]
+.venv/

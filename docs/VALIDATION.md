@@ -1,0 +1,26 @@
+# Validation
+
+The current sources reproduce the installed 217,079-byte MENU.EXE, with 25 MZ relocations. It requires a 386 or newer DOS CPU and retains the original graphics and wheel values.
+
+## Automated checks
+
+The 21 Unicorn tests execute the assembled loader, bonus routines and strength meter rather than a Python imitation. They cover CSV quoting, headers, normalization, board fit, category bounds, invalid input, reservoir selection and capacity; free RSTLNE and additional choices; deterministic human strength, CPU random selection, overlay coverage and video restoration.
+
+The default build also runs four DOSBox Staging scenarios:
+
+1. Reach round one using the supplied CSV with no compiled ANSWERS.DAT; verify board/category bounds and unchanged CSV.
+2. Load 100,000 synthetic playable puzzles and reach round one.
+3. Reveal RSTLNE, reject free/duplicate choices, accept CDM plus A, and verify hidden-letter counts and cleanup.
+4. Use F1 to enter strength selection, observe oscillation, verify the opaque panel hides the puzzle, lock strength, restore the board, and complete the original wheel animation and award path.
+
+The installed puzzle snapshot previously validated 9,190 input rows: 7,597 playable puzzles in 57 categories, 73 board/word-fit exclusions and 1,520 ignored rows. The personal puzzle collection is not included in this repository.
+
+## Sprite correction
+
+`Fix-CharacterPixel.ps1` changes four bytes in the original 14,112-byte GIRL.DAT: image/mask pairs at 0x0012/0x018C for frame 0 and 0x16BB/0x1835 for mirrored frame 9. Only the detached pixel and its background-preserving mask change. Original-byte assertions prevent silently patching a different asset.
+
+A separate DOSBox capture exercised the native draw routine on front-facing frame 9: the stray pixel at screen (29,37) became background while neighboring hair at (28,38) was preserved. Both sprite image/mask pairs were checked. This inspection is separate from the four standard build scenarios.
+
+## Limits
+
+The automated checks cover the scripted scenarios, not a complete human-played game, every scoring/prize path or all DOS environments. Loading time depends on CSV size, emulation core and host. With the tested dynamic core at 200,000 cycles, the installed CSV's standby scan was about 0.22 seconds and a 100,000-row synthetic CSV about 2 seconds; scripted test runtimes also include intentional key delays.

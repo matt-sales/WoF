@@ -1,0 +1,36 @@
+The game reads PUZZLES.CSV directly. Edit this file, save it, and start a new
+game with Play.bat. No puzzle rebuild or conversion is required.
+
+Required columns: PUZZLE,CATEGORY. Extra metadata columns are ignored.
+Example:
+PUZZLE,CATEGORY
+HELLO WORLD,PHRASE
+A QUIET CABIN,COZY PLACES
+"READY, SET, GO!",MY CUSTOM CATEGORY
+
+Any category name is allowed, up to 64 printable ASCII characters. Long names
+show a shortened label of at most 12 characters so they stay inside the screen.
+Text becomes uppercase. Save as UTF-8 or ASCII; use standard CSV quoting.
+
+Puzzles must fit four rows of 13 tiles, without cutting words apart. Words over
+13 characters and puzzles that need a fifth row are skipped. CLUE, blank and
+parenthesized supplemental rows are ignored. Maximum: 100,000 playable rows.
+
+Changes take effect at the next new game. Four rows are sampled for each game;
+there is no used-puzzle history saved between games.
+
+Check Puzzles.bat is optional. It creates reports without compiling data:
+upgrade/PUZZLES.excluded.csv lists rows that cannot be used.
+upgrade/CATEGORIES.csv lists full category names and their display labels.
+
+The bonus gives RSTLNE free, then asks for three other consonants and one other
+vowel. Keep your original game files backed up before applying patches.
+
+Start with PUZZLES.example.csv or supply your own puzzle collection.
+Future edits belong in PUZZLES.CSV. See README.md for build instructions and
+docs/VALIDATION.md for the test coverage and its limits.
+
+SPIN STRENGTH
+Press F1 to choose SPIN, then F1 again to stop the rising/falling strength bar.
+Your selected strength controls the human spin; computer players use random spins.
+The puzzle board is covered while the bar runs and reappears when F1 locks the spin.
