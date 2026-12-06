@@ -1,5 +1,5 @@
 The game reads PUZZLES.CSV directly. Edit this file, save it, and start a new
-game with Play.bat. No puzzle rebuild or conversion is required.
+game with wof.exe or Play.bat. No puzzle rebuild or conversion is required.
 
 Required columns: PUZZLE,CATEGORY. Extra metadata columns are ignored.
 Example:
@@ -16,8 +16,13 @@ Puzzles must fit four rows of 13 tiles, without cutting words apart. Words over
 13 characters and puzzles that need a fifth row are skipped. CLUE, blank and
 parenthesized supplemental rows are ignored. Maximum: 100,000 playable rows.
 
-Changes take effect at the next new game. Four rows are sampled for each game;
-there is no used-puzzle history saved between games.
+Save changes before starting a new game. The Windows engine selects an unseen
+answer when each round starts. All players on this computer share a separate
+history file in Common AppData\WoF\PUZZLES.HST (normally
+C:\ProgramData\WoF\PUZZLES.HST). The CSV is never changed by the game.
+Duplicate normalized answers share history even when categories differ. When all
+playable answers have been seen, the game offers a new cycle and keeps old records.
+Back up the history file separately if you want to preserve which answers were used.
 
 Check Puzzles.bat is optional. It creates reports without compiling data:
 upgrade/PUZZLES.excluded.csv lists rows that cannot be used.

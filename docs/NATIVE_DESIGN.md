@@ -1,0 +1,47 @@
+# Native Windows design and reproduction notes
+
+The maintained target is `wof.exe`, a Windows application with the DOS game's appearance and rules. DOSBox support was retired after the standalone host passed its native scenarios. Historical DOS tooling remains useful for understanding and rebuilding the embedded engine.
+
+## Reconstruction and build chain
+
+1. `upgrade/build_patch.py` reads the locally supplied, untouched EXEPACK executable, unpacks it, checks expected original instructions, and patches a separate image. It assembles `database.asm`, `bonus.inc`, `strength.inc` and the hook bridges with NASM. Original game logic and artwork are locally supplied; no original executable or personal CSV is committed.
+2. The assembled image retains its MZ relocation table and extends the original code with CSV loading, bonus rules and spin-strength controls. Its 21 Unicorn checks execute the actual assembled routines. The Windows build uses `-SkipDosBox -NoInstall` for this intermediate stage.
+3. `native/embed_game.py` reads that exact patched executable and its matching NASM listing. It generates the local `game_image.h`, deriving private extension offsets from symbols rather than duplicating fixed offsets in C++.
+4. `native/Build.ps1` invokes the Visual Studio x86 environment and builds the Win32 host. `verify_pe.py` checks x86 PE32, GUI subsystem 5.01, OS version, DLL dependencies and an explicit legacy-API import allowlist.
+5. `native/Test.ps1` runs execution-core comparisons, DOS heap fixtures, CSV fixtures, transactional history tests and original-game integration scenarios. The root `Build.ps1` orchestrates all stages; `-Install` deploys only after they pass and preserves previous installed files.
+
+Dependencies and exact commands are in [README](../README.md). The tested development tools were Python 3.13.2, NASM 2.16.03, Unicorn 2.1.4, Visual Studio 2022 Build Tools 17.13.5 / MSVC 14.43, and Windows SDK 10.0.22621.0. The compiler's x86 inline assembly is used for small arithmetic and floating-point conversion helpers. Generated executables, embedded headers, screenshots, memory dumps, reports and local archives stay out of Git.
+
+## Execution and presentation
+
+`cpu.h` implements the real-mode integer instructions needed by this game, including the 386 operand/address prefixes used by the extension. The MZ loader applies the embedded image's actual relocation entries. Unsupported instructions or services stop with an address/opcode diagnostic in `wof-native.log`; this is a game-specific compatibility engine, not a general-purpose PC emulator.
+
+`wof.cpp` implements the game's DOS file and memory-allocation services, BIOS keyboard/video/timer calls, BIOS font data and its software floating-point interrupt convention. Reusable DOS heap ownership allows freed graphics allocations to be reused. The private loaded image remains reserved.
+
+Windows GDI presents CGA memory with the cyan/magenta palette, integer pixel expansion to the original 640:400 aspect ratio and scaling inside a resizable window. Populating the BIOS font tables is necessary because the game reads them directly while drawing text. WinMM produces the original PC-speaker waveform from the emulated PIT channel and speaker gate. Timer channel zero honors the original programmed divisor and invokes both BIOS tick accounting and the game's INT 1C callback. The wheel's 72-entry delay table is checked against the reference values.
+
+No separate modern C/C++ runtime is linked. Imported libraries are the Windows system DLLs KERNEL32, USER32, GDI32, WINMM, SHELL32 and ADVAPI32. The host dynamically resolves `pow`, `sin`, `cos`, `sqrt` and `log` from Windows' legacy system `msvcrt.dll`. Font bitmap data is public domain with attribution in `font8x8_basic.h`.
+
+The output is a Windows application that can be launched by a command prompt or Explorer. It does not invoke or bundle DOSBox. Its compatibility target is x86 Windows XP SP3 and newer, including WOW64. Only Windows 11 Pro has been used for runtime verification; import auditing cannot prove operation on XP, 7, 8 or 10.
+
+## Direct CSV input and history
+
+Interpreting a 100,000-row CSV in a small CPU core would make loading slow. The host intercepts the extension's initialization entry and uses the buffered C++ CSV parser instead. `test_csv.py` compares its acceptance rules, row counts and four-row reference reservoir against the existing Python checker. `--interpret-csv --no-history` retains an interpreted reference path for development.
+
+The native round hook at extension entry 3 overrides only the current round's board/category record. It rereads the CSV, filters seen answers and performs reservoir selection among eligible rows. Duplicate unseen rows retain row weighting, but their common normalized answer is excluded after it is claimed. The original board-copy routine and gameplay then continue normally. No future rounds are marked seen by initialization.
+
+`history.h` uses `SHGetFolderPathA(CSIDL_COMMON_APPDATA)` for one machine-wide `WoF/PUZZLES.HST`. A newly created application directory grants authenticated accounts inherited read/write access; it does not change permissions on existing directories. An explicit `--history` path is used by tests so they never consume the player's real shared collection.
+
+The history format is an eight-byte ASCII `WOFHST1\n` header followed by fixed 64-byte records. Each answer is uppercase printable ASCII, normalized exactly like the CSV, NUL-terminated and padded with zeroes. A valid board can require at most 55 source characters including wrap spaces. A record beginning `FF` with all other bytes zero starts a new cycle. Earlier cycles are retained on disk; only the last cycle is loaded into the current seen set. At 100,000 rounds a cycle uses approximately 6.4 MB on disk. Memory uses a bucketed hash index with full answer comparisons, so hash collisions do not merge answers.
+
+An exclusive read/write Windows handle covers history validation, filtering, selection, append and `FlushFileBuffers`. Contending game instances retry for up to ten seconds. This prevents two concurrent games from claiming the same answer within a cycle. Claims occur immediately before board loading; a crash in the narrow interval before presentation may leave an unseen screen's answer consumed. A normal exit does not undo claims.
+
+Exhaustion offers another cycle without editing the CSV or deleting old history. The handle is released while asking, then the game reacquires it and rechecks eligibility before resetting. Cycle changes are shared across processes; starting a cycle intentionally permits answers from prior cycles to repeat even if another game is still open. Tests/headless runs decline automatically unless `--new-cycle` is explicit.
+
+History read/write errors and malformed records fail closed with a diagnostic. Ordinary partial write failures attempt to truncate to the previous record boundary. Filesystem corruption or abrupt power loss can still require restoring a history backup. No seen flags are stored in the CSV.
+
+## Regression controls
+
+`--headless`, `--hidden-window`, `--timeout`, `--script`, `--state`, `--memory` and `--capture` are diagnostics. `--scenario` enables test-only in-memory control flow to reach bounded round, bonus and strength checkpoints. These changes never alter the embedded image or game files on disk. Normal launches do not enable test timeouts or scenario changes.
+
+`--cpu-probe`, `--csv-probe` and `--history-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).

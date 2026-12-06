@@ -15,3 +15,18 @@ upgrade/CATEGORIES.csv
 __pycache__/
 *.py[cod]
 .venv/
+
+# Native Windows outputs and compiler intermediates.
+native/build/
+native/build-local.cmd
+*.obj
+*.pdb
+*.ilk
+
+# Generated embedded game image, even with a custom build output directory.
+game_image.h
+wof-native.log
+
+# Shared player history and local validation data.
+*.hst
+*.HST

@@ -1,0 +1,82 @@
+"""Exercise the native Windows host with copied assets, deterministic fixtures and input."""
+from pathlib import Path
+import argparse
+import concurrent.futures
+import shutil
+import struct
+import subprocess
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'upgrade'))
+import check_puzzles
+import run_strength_smoke
+import run_smoke as dos_screens
+
+SETUP=[0x3920,0x3b00,0x3d00,0x1454,0x1245,0x1f53,0x1454,0x1c0d]
+DS=0x2ef30
+DELAYS=(3,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,6,6,6,6,6,6,6,7,7,7,7,7,7,8,8,8,8,8,9,9,9,9,9,10,10,10,10,11,11,11,11,12,12,12,12,13,13,13,14,14,14)
+
+def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
+    folder.mkdir(parents=True,exist_ok=True)
+    for name in ['girl.dat','wheels.dat','values.dat','champs.dat','clist.dat']:shutil.copy2(game/name,folder/name)
+    csv_path=folder/'PUZZLES.CSV';csv_path.write_bytes(csv_data)
+    script=folder/'input.txt';script.write_text(''.join(f'{500+n*500} {key}\n' for n,key in enumerate(SETUP+list(extra))))
+    result_path=folder/'state.txt'
+    for path in folder.glob('state.txt.*'):path.unlink()
+    command=[str(exe),'--hidden-window' if window else '--headless','--no-history','--scenario',scenario,'--game',str(folder),'--timeout','90000','--script',str(script),'--state',str(result_path),'--memory',str(folder/'memory.bin'),'--capture',str(folder/'SNAP2.BIN')]
+    subprocess.run(command,check=True,timeout=100)
+    state=dict(line.split('=',1) for line in result_path.read_text().splitlines())
+    assert state['fault']=='0' and state['mode']=='4',state
+    assert csv_path.read_bytes()==csv_data,'Game modified CSV'
+    assert not (folder/'ANSWERS.DAT').exists(),'Compiled database must not be used'
+    memory=(folder/'memory.bin').read_bytes()
+    assert struct.unpack_from('<72H',memory,DS+0x9c44)==DELAYS,'Native legacy math changed the wheel timing curve'
+    dos_screens.decode_screens(folder)
+    return state,memory
+
+def run(exe,game,folder):
+    game_csv=(game/'PUZZLES.CSV').read_bytes()
+    capacity=b'PUZZLE,CATEGORY\n'+b''.join(f'TEST PUZZLE {n},AN ENTIRELY NEW CATEGORY\n'.encode() for n in range(100000))
+    jobs={
+      'installed':('round',game_csv,[],False),
+      'capacity':('round',capacity,[],False),
+      'strength':('strength',b'PUZZLE,CATEGORY\nSTRENGTH METER TEST,PHRASE\n',[0x3920,0x3b00,0x3b00],True),
+      'bonus':('bonus',b'PUZZLE,CATEGORY\nRSTLNE CDM A B,BONUS TEST\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x1c0d],False),
+    }
+    def job(name):
+        scenario,data,keys,window=jobs[name];out=folder/name;state,memory=execute(exe,game,out,scenario,data,keys,window)
+        if name in ['installed','capacity']:
+            report,rows,_=check_puzzles.analyze(out/'PUZZLES.CSV')
+            assert state['board'] in {r['board'] for r in rows},'Loaded board is not from the CSV'
+            assert len(state['category'])<=12
+            if name=='capacity':assert state['category']=='AN ENTIRE...'
+        elif name=='bonus':
+            board=check_puzzles.board_for('RSTLNE CDM A B').encode();assert memory[DS+0x7b7a:DS+0x7b7a+52]==board
+            free=(out/'state.txt.bonus-free.bin').read_bytes();assert len(free)==80
+            for n,ch in enumerate(board):
+                if 65<=ch<=90:
+                    assert free[n]==(ord('S') if chr(ch) in 'RSTLNE' else 32)
+                    assert memory[DS+0x7bba+n]==(ord('S') if chr(ch) in 'RSTLNECDMA' else 32)
+            assert struct.unpack_from('<H',free,78)[0]==5
+            assert struct.unpack_from('<H',memory,DS+0x9cd4)[0]==1
+            assert memory[DS+0x7b72:DS+0x7b75]==b'CDM' and memory[DS+0x9c42]==ord('A')
+            for ch in 'RSTLNECDMA':assert memory[DS+0x7baf+ord(ch)]==0
+            assert int(state['keys'])==21
+        else:
+            (out/'SNAP1.BIN').write_bytes((out/'state.txt.meter.bin').read_bytes());run_strength_smoke.verify_cover(out)
+            trace=list((out/'state.txt.trace.bin').read_bytes());assert len(trace)>46 and min(trace)==1 and max(trace)==24,trace
+            assert trace.index(24)<trace.index(1,1),trace
+            start_frame,start_slot,end_frame,end_slot,level,phase=struct.unpack('<6H',(out/'state.txt.spin.bin').read_bytes())
+            assert 1<=level<=24 and phase==(24-level)*48//23
+            expected_frame,expected_slot=start_frame,start_slot
+            for _ in range(72-phase):
+                expected_frame=(expected_frame-1)%48
+                if expected_frame%2:expected_slot=(expected_slot-1)%24
+            assert (end_frame,end_slot)==(expected_frame,expected_slot)
+            assert int(state['paint_frames'])>0,'Windows GDI was not exercised'
+            dos_screens.decode_screens(out)
+        print(f'PASS: native {name} scenario; {state["steps"]} instructions; paint frames {state["paint_frames"]}; audio opened {state["audio"]}',flush=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(job,jobs))
+    print('PASS: native CSV round, 100,000-puzzle round, bonus, strength and Windows GDI scenarios.')
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--exe',type=Path,required=True);p.add_argument('--game',type=Path,required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args();run(a.exe.resolve(),a.game.resolve(),a.output.resolve())

@@ -1,0 +1,1668 @@
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0501
+#include <windows.h>
+#include <mmsystem.h>
+#include <shlobj.h>
+#include <sddl.h>
+#include "cpu.h"
+#include "game_image.h"
+#include "font8x8_basic.h"
+extern "C" void *__cdecl memcpy(void *, const void *, unsigned int);
+extern "C" void *__cdecl memset(void *, int, unsigned int);
+#pragma function(memcpy, memset)
+// Uses Windows system DLLs; no separately installed VC++ redistributable is needed.
+extern "C" int _fltused = 0;
+static bool headless = false, hiddenWindow = false;
+static U32 paintCount;
+static HWND window;
+static U32 pixels[640 * 400];
+static char gameRoot[MAX_PATH], capturePath[MAX_PATH], statePath[MAX_PATH], scriptPath[MAX_PATH],
+    memoryPath[MAX_PATH];
+static HANDLE logHandle = INVALID_HANDLE_VALUE, files[256];
+static U16 keys[256];
+static U32 keyHead, keyTail;
+static int extendedKey = -1;
+static U32 startTime, timeoutMs = 60000, frameTime, biosTime, lastUpdate, pitDivisor = 65536,
+                      pitLatch[3], pitPhase[3], speakerPort = 0;
+static double timerDebt;
+static bool testMode = false, interpretCsv = false, csvInitialized = false,
+            scenarioCompleted = false;
+static int scenario = 0;
+static bool scenarioStarted = false, freeCaptured = false, meterSeen = false;
+static U32 meterTime;
+static U16 startFrame, startSlot;
+static U8 meterTrace[256];
+static U32 meterCount;
+static void scenarioPoll();
+static U32 steps = 0, exitCode = 0, dta = 0;
+static U16 cursorX, cursorY;
+static U32 scriptTimes[512];
+static U16 scriptKeys[512];
+static U32 scriptCount, scriptIndex;
+static double fpuStack[8];
+static int fpuTop;
+static U16 fpuStatus, fpuControl = 0x37f;
+static HMODULE mathLibrary;
+static double(__cdecl *mathPow)(double, double);
+static double(__cdecl *mathSin)(double);
+static double(__cdecl *mathCos)(double);
+static double(__cdecl *mathSqrt)(double);
+static double(__cdecl *mathLog)(double);
+static void zero(void *p, U32 n) {
+    U8 *b = (U8 *)p;
+    while (n--)
+        *b++ = 0;
+}
+static void copy(void *d, const void *s, U32 n) {
+    U8 *a = (U8 *)d;
+    const U8 *b = (const U8 *)s;
+    while (n--)
+        *a++ = *b++;
+}
+static int length(const char *s) {
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+static void writeLog(const char *s) {
+    DWORD done;
+    if (logHandle != INVALID_HANDLE_VALUE) {
+        WriteFile(logHandle, s, length(s), &done, 0);
+        WriteFile(logHandle, "\r\n", 2, &done, 0);
+    }
+}
+static void host_fault(const char *text) {
+    char b[512];
+    wsprintfA(
+        b, "%s at %04X:%04X (opcode %02X), AX=%08X BX=%08X CX=%08X DX=%08X DS=%04X SS=%04X SP=%04X",
+        text, instruction_cs, instruction_ip, readm(linear(instruction_cs, instruction_ip), 1),
+        c.r[AX], c.r[BX], c.r[CX], c.r[DX], c.s[DS], c.s[SS], reg(SP, 2));
+    writeLog(b);
+    faulted = stopped = true;
+    exitCode = 1;
+    if (!headless && !hiddenWindow)
+        MessageBoxA(window, b, "Wheel of Fortune runtime error", MB_OK | MB_ICONERROR);
+}
+#include "csv.h"
+#include "history.h"
+static bool loadFile(const char *path, U8 *buffer, U32 capacity, U32 *size) {
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, 0);
+    DWORD done;
+    if (f == INVALID_HANDLE_VALUE)
+        return false;
+    bool ok = ReadFile(f, buffer, capacity, &done, 0) != 0;
+    CloseHandle(f);
+    if (size)
+        *size = done;
+    return ok;
+}
+static void saveFile(const char *path, const void *buffer, U32 size) {
+    if (!path[0])
+        return;
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    DWORD done;
+    if (f == INVALID_HANDLE_VALUE) {
+        host_fault("Cannot write diagnostic file");
+        return;
+    }
+    if (!WriteFile(f, buffer, size, &done, 0) || done != size)
+        host_fault("Cannot write diagnostic data");
+    CloseHandle(f);
+}
+static void enqueue(U16 key) {
+    if (keyTail - keyHead < 255)
+        keys[(keyTail++) & 255] = key;
+}
+static U16 nextKey(bool consume) {
+    if (keyHead == keyTail)
+        return 0;
+    U16 k = keys[keyHead & 255];
+    if (consume)
+        keyHead++;
+    return k;
+}
+static bool keyAvailable() {
+    return extendedKey >= 0 || keyTail != keyHead;
+}
+static U8 dosKey() {
+    if (extendedKey >= 0) {
+        U8 v = (U8)extendedKey;
+        extendedKey = -1;
+        return v;
+    }
+    U16 k = nextKey(true);
+    if (!(k & 255))
+        extendedKey = k >> 8;
+    return (U8)k;
+}
+static void drawGlyph(U8 ch, U8 color, U32 column, U32 row) {
+    for (U32 y = 0; y < 8; y++)
+        for (U32 x = 0; x < 8; x++) {
+            U32 px = column * 8 + x, py = row * 8 + y;
+            if (px >= 320 || py >= 200)
+                continue;
+            bool on = ch < 128 && (font8x8_basic[ch][y] & (1 << x)) != 0;
+            U32 a = 0xb8000 + (py & 1) * 8192 + (py >> 1) * 80 + (px >> 2),
+                shift = 6 - (px & 3) * 2;
+            U8 bits = (U8)((on ? color & 3 : 0) << shift);
+            if (color & 128) {
+                if (on)
+                    mem[a] ^= bits;
+            } else
+                mem[a] = (mem[a] & ~(3 << shift)) | bits;
+        }
+}
+static void cursor() {
+    writem(0x450, cursorY * 256 + cursorX, 2);
+}
+static void teletype(U8 ch, U8 attribute) {
+    U32 columns = readm(0x44a, 2);
+    if (ch == 13)
+        cursorX = 0;
+    else if (ch == 10) {
+        if (cursorY < 24)
+            cursorY++;
+    } else if (ch == 8) {
+        if (cursorX)
+            cursorX--;
+    } else {
+        if (readm(0x449, 1) == 3)
+            writem(0xb8000 + (cursorY * columns + cursorX) * 2, ch | ((U32)attribute << 8), 2);
+        else
+            drawGlyph(ch, attribute, cursorX, cursorY);
+        if (++cursorX >= columns) {
+            cursorX = 0;
+            if (cursorY < 24)
+                cursorY++;
+        }
+    }
+    cursor();
+}
+static void biosInterrupt(U8 number) {
+    U32 ax = reg(AX, 2), ah = ax >> 8, al = ax & 255, x, n, address;
+    SYSTEMTIME st;
+    switch (number) {
+    case 0x10:
+        switch (ah) {
+        case 0:
+            mem[0x449] = (U8)al;
+            writem(0x44a, al == 4 || al == 5 ? 40 : 80, 2);
+            cursorX = cursorY = 0;
+            cursor();
+            zero(mem + 0xb8000, 0x8000);
+            if (al == 3)
+                for (n = 0; n < 2000; n++)
+                    writem(0xb8000 + n * 2, 0x0720, 2);
+            break;
+        case 1:
+            break;
+        case 2:
+            cursorX = (U16)(reg(DX, 2) & 255);
+            cursorY = (U16)(reg(DX, 2) >> 8);
+            cursor();
+            break;
+        case 3:
+            setreg(DX, cursorX + cursorY * 256, 2);
+            setreg(CX, 0x0607, 2);
+            break;
+        case 5:
+            mem[0x462] = (U8)al;
+            break;
+        case 6:
+        case 7:
+            if (!al) {
+                for (n = 0; n < 2000; n++)
+                    writem(0xb8000 + n * 2, 0x0720, 2);
+            }
+            break;
+        case 8:
+            setreg(AX, readm(0xb8000 + (cursorY * readm(0x44a, 2) + cursorX) * 2, 2), 2);
+            break;
+        case 9:
+        case 10:
+            for (n = 0; n < reg(CX, 2); n++) {
+                address = 0xb8000 + (cursorY * readm(0x44a, 2) + cursorX + n) * 2;
+                if (mem[0x449] == 3)
+                    writem(address, al | ((ah == 9 ? reg(BX, 1) : 7) << 8), 2);
+                else
+                    drawGlyph((U8)al, (U8)reg(BX, 1), (cursorX + n) % 40,
+                              cursorY + (cursorX + n) / 40);
+            }
+            break;
+        case 0x0b:
+            break;
+        case 0x0e:
+            teletype((U8)al, (U8)reg(BX, 1));
+            break;
+        case 0x0f:
+            setreg(AX, readm(0x449, 1) | (readm(0x44a, 2) << 8), 2);
+            setreg(7, readm(0x462, 1), 1);
+            break;
+        default:
+            host_fault("Unsupported BIOS video service");
+            break;
+        }
+        break;
+    case 0x11:
+        setreg(AX, 0x21, 2);
+        break;
+    case 0x12:
+        setreg(AX, 640, 2);
+        break;
+    case 0x16:
+        if (ah == 0 || ah == 0x10) {
+            if (keyHead == keyTail) {
+                c.ip = instruction_ip;
+            } else
+                setreg(AX, nextKey(true), 2);
+        } else if (ah == 1 || ah == 0x11) {
+            flag(ZF, keyHead == keyTail);
+            if (keyHead != keyTail)
+                setreg(AX, nextKey(false), 2);
+        } else if (ah == 2)
+            setreg(AX, 0, 1);
+        else if (ah == 5) {
+            enqueue((U16)reg(CX, 2));
+            setreg(AX, 0, 1);
+        } else
+            host_fault("Unsupported BIOS keyboard service");
+        break;
+    case 0x1a:
+        if (ah == 0) {
+            x = readm(0x46c, 4);
+            setreg(CX, x >> 16, 2);
+            setreg(DX, x & 65535, 2);
+            setreg(AX, 0, 1);
+        } else if (ah == 2) {
+            GetLocalTime(&st);
+            setreg(CX,
+                   ((st.wHour / 10 * 16 + st.wHour % 10) << 8) |
+                       (st.wMinute / 10 * 16 + st.wMinute % 10),
+                   2);
+            setreg(DX, (st.wSecond / 10 * 16 + st.wSecond % 10) << 8, 2);
+            c.flags &= ~CF;
+        } else
+            host_fault("Unsupported BIOS clock service");
+        break;
+    case 0x08:
+        writem(0x46c, (readm(0x46c, 4) + 1) % 0x1800b0, 4);
+        break;
+    case 0x1c:
+        break;
+    default:
+        host_fault("Unsupported BIOS interrupt");
+        break;
+    }
+}
+static U32 memString(U32 address, char *out, U32 capacity, U8 end) {
+    U32 n = 0;
+    while (n + 1 < capacity && readm(address + n, 1) != end) {
+        out[n] = (char)readm(address + n, 1);
+        n++;
+    }
+    out[n] = 0;
+    return n;
+}
+static bool gameFilePath(U32 address, char *path) {
+    char name[128];
+    memString(address, name, sizeof(name), 0);
+    for (int i = 0; name[i]; i++)
+        if (name[i] == '/' || name[i] == '\\' || name[i] == ':') {
+            host_fault("Game requested a path outside its data directory");
+            return false;
+        }
+    wsprintfA(path, "%s\\%s", gameRoot, name);
+    return true;
+}
+// DOS far-heap ownership is tracked explicitly so returning to the menus and
+// starting another game can reuse released graphics/font allocations.
+static U8 heapUsed[0x5800];
+static U16 heapSizes[0x5800];
+static void heapService(U32 service, U32 paragraphs) {
+    if (service == 0x48) {
+        U32 run = 0, largest = 0;
+        for (U32 i = 0; i < 0x5800; i++) {
+            run = heapUsed[i] ? 0 : run + 1;
+            if (run > largest)
+                largest = run;
+            if (paragraphs && run >= paragraphs) {
+                U32 start = i + 1 - paragraphs;
+                for (U32 n = 0; n < paragraphs; n++)
+                    heapUsed[start + n] = 1;
+                heapSizes[start] = (U16)paragraphs;
+                setreg(AX, 0x4700 + start, 2);
+                return;
+            }
+        }
+        flag(CF, true);
+        setreg(AX, 8, 2);
+        setreg(BX, largest, 2);
+        return;
+    }
+    if (service == 0x4a && c.s[ES] == 0x0ff0)
+        return; // Private main image remains reserved.
+    U32 start = (U32)c.s[ES] - 0x4700;
+    if (start >= 0x5800 || !heapSizes[start]) {
+        flag(CF, true);
+        setreg(AX, 9, 2);
+        return;
+    }
+    U32 previous = heapSizes[start];
+    if (service == 0x49) {
+        zero(heapUsed + start, previous);
+        heapSizes[start] = 0;
+        return;
+    }
+    U32 available = previous;
+    while (start + available < 0x5800 && !heapUsed[start + available])
+        available++;
+    if (paragraphs > available) {
+        flag(CF, true);
+        setreg(AX, 8, 2);
+        setreg(BX, available, 2);
+        return;
+    }
+    if (paragraphs < previous)
+        zero(heapUsed + start + paragraphs, previous - paragraphs);
+    else
+        for (U32 n = previous; n < paragraphs; n++)
+            heapUsed[start + n] = 1;
+    heapSizes[start] = (U16)paragraphs;
+}
+static void dosInterrupt() {
+    U32 ax = reg(AX, 2), ah = ax >> 8, al = ax & 255, bx = reg(BX, 2), cx = reg(CX, 2),
+        dx = reg(DX, 2), address = linear(c.s[DS], dx), n;
+    DWORD count;
+    char path[MAX_PATH], text[1024];
+    HANDLE f;
+    SYSTEMTIME st;
+    c.flags &= ~CF;
+    if (ah == 6 && (dx & 255) == 255) {
+        scenarioPoll();
+        if (stopped || scenario == 1 && scenarioStarted && c.ip == 0xec0)
+            return;
+        bool blocking = instruction_ip == 0x4d35 && c.s[CS] == 0x1000;
+        U32 caller = readm(linear(c.s[SS], reg(SP, 2)), 2);
+        bool selector = instruction_ip == 0x4d48 &&
+                            (caller == 0x422f || caller == 0x4139 || caller == 0x01b1) ||
+                        c.s[CS] == 0x4000 && readm(0x40000 + GAME_METER_ACTIVE, 1);
+        bool ready =
+            scriptIndex < scriptCount && scriptTimes[scriptIndex] <= timeGetTime() - startTime;
+        if (scenario == 2 && meterSeen && scriptIndex == scriptCount - 1 &&
+            timeGetTime() - meterTime < 1100)
+            ready = false;
+        if (ready && !keyAvailable() && (scriptIndex == 0 || blocking || selector))
+            enqueue(scriptKeys[scriptIndex++]);
+    }
+    switch (ah) {
+    case 0:
+    case 0x4c:
+        exitCode = al;
+        stopped = true;
+        break;
+    case 1:
+    case 7:
+    case 8:
+        if (!keyAvailable())
+            c.ip = instruction_ip;
+        else {
+            U8 ch = dosKey();
+            setreg(AX, ch, 1);
+            if (ah == 1)
+                teletype(ch, 7);
+        }
+        break;
+    case 2:
+        teletype((U8)dx, 7);
+        setreg(AX, dx, 1);
+        break;
+    case 6:
+        if ((dx & 255) == 255) {
+            flag(ZF, !keyAvailable());
+            setreg(AX, keyAvailable() ? dosKey() : 0, 1);
+        } else
+            teletype((U8)dx, 7);
+        break;
+    case 9:
+        memString(address, text, sizeof(text), '$');
+        for (n = 0; text[n]; n++)
+            teletype((U8)text[n], 7);
+        writeLog(text);
+        break;
+    case 0x0b:
+        setreg(AX, keyAvailable() ? 255 : 0, 1);
+        break;
+    case 0x0c:
+        extendedKey = -1;
+        keyHead = keyTail;
+        break;
+    case 0x0e:
+        setreg(AX, 3, 1);
+        break;
+    case 0x19:
+        setreg(AX, 2, 1);
+        break;
+    case 0x1a:
+        dta = address;
+        break;
+    case 0x25:
+        writem(al * 4, dx, 2);
+        writem(al * 4 + 2, c.s[DS], 2);
+        break;
+    case 0x2a:
+        GetLocalTime(&st);
+        setreg(CX, st.wYear, 2);
+        setreg(DX, (st.wMonth << 8) | st.wDay, 2);
+        setreg(AX, st.wDayOfWeek, 1);
+        break;
+    case 0x2c:
+        GetLocalTime(&st);
+        setreg(CX, (st.wHour << 8) | st.wMinute, 2);
+        setreg(DX, (st.wSecond << 8) | st.wMilliseconds / 10, 2);
+        break;
+    case 0x2d:
+        break; // DOS clock adjustment is virtual; never change the host clock.
+    case 0x2f:
+        c.s[ES] = (U16)(dta >> 4);
+        setreg(BX, dta & 15, 2);
+        break;
+    case 0x30:
+        setreg(AX, 5, 2);
+        setreg(BX, 0, 2);
+        setreg(CX, 0, 2);
+        break;
+    case 0x33:
+        setreg(DX, 0, 1);
+        break;
+    case 0x35:
+        setreg(BX, readm(al * 4, 2), 2);
+        c.s[ES] = (U16)readm(al * 4 + 2, 2);
+        break;
+    case 0x36:
+        setreg(AX, 8, 2);
+        setreg(BX, 32700, 2);
+        setreg(CX, 512, 2);
+        setreg(DX, 32760, 2);
+        break;
+    case 0x3c:
+    case 0x3d:
+        if (!gameFilePath(address, path))
+            break;
+        writeLog(path);
+        f = CreateFileA(path,
+                        ah == 0x3c ? GENERIC_READ | GENERIC_WRITE
+                        : al == 0  ? GENERIC_READ
+                        : al == 1  ? GENERIC_WRITE
+                                   : GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ, 0, ah == 0x3c ? CREATE_ALWAYS : OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL, 0);
+        if (f == INVALID_HANDLE_VALUE) {
+            flag(CF, true);
+            setreg(AX, GetLastError() == ERROR_FILE_NOT_FOUND ? 2 : 5, 2);
+            break;
+        }
+        for (n = 5; n < 256 && files[n] != INVALID_HANDLE_VALUE; n++)
+            ;
+        if (n == 256) {
+            CloseHandle(f);
+            flag(CF, true);
+            setreg(AX, 4, 2);
+        } else {
+            files[n] = f;
+            setreg(AX, n, 2);
+        }
+        break;
+    case 0x3e:
+        if (bx >= 5 && bx < 256 && files[bx] != INVALID_HANDLE_VALUE) {
+            CloseHandle(files[bx]);
+            files[bx] = INVALID_HANDLE_VALUE;
+        }
+        setreg(AX, 0, 2);
+        break;
+    case 0x3f:
+        if (bx == 0) {
+            if (!keyAvailable()) {
+                c.ip = instruction_ip;
+                break;
+            }
+            n = 0;
+            while (n < cx && keyAvailable()) {
+                U8 ch = dosKey();
+                mem[address + n++] = ch;
+                if (ch == 13)
+                    break;
+            }
+            setreg(AX, n, 2);
+        } else if (bx < 256 && files[bx] != INVALID_HANDLE_VALUE &&
+                   ReadFile(files[bx], mem + address, cx, &count, 0))
+            setreg(AX, count, 2);
+        else {
+            flag(CF, true);
+            setreg(AX, 6, 2);
+        }
+        break;
+    case 0x40:
+        if (bx < 3) {
+            for (n = 0; n < cx; n++)
+                teletype(mem[address + n], 7);
+            setreg(AX, cx, 2);
+        } else if (bx < 256 && files[bx] != INVALID_HANDLE_VALUE &&
+                   WriteFile(files[bx], mem + address, cx, &count, 0))
+            setreg(AX, count, 2);
+        else {
+            flag(CF, true);
+            setreg(AX, 5, 2);
+        }
+        break;
+    case 0x42:
+        if (bx < 256 && files[bx] != INVALID_HANDLE_VALUE) {
+            LONG offset = (LONG)((cx << 16) | dx);
+            DWORD result = SetFilePointer(files[bx], offset, 0, al);
+            if (result == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR) {
+                flag(CF, true);
+                setreg(AX, 1, 2);
+            } else {
+                setreg(AX, result & 65535, 2);
+                setreg(DX, result >> 16, 2);
+            }
+        } else {
+            flag(CF, true);
+            setreg(AX, 6, 2);
+        }
+        break;
+    case 0x43:
+        setreg(CX, 0, 2);
+        break;
+    case 0x44:
+        if (al == 0) {
+            setreg(DX, bx < 5 ? 0x80d3 : 0, 2);
+        } else if (al == 1) {
+        } else if (al == 6 || al == 7)
+            setreg(AX, 255, 1);
+        else {
+            flag(CF, true);
+            setreg(AX, 1, 2);
+        }
+        break;
+    case 0x47:
+        mem[linear(c.s[DS], reg(SI, 2))] = 0;
+        break;
+    case 0x48:
+    case 0x49:
+    case 0x4a:
+        heapService(ah, bx);
+        break;
+    case 0x4d:
+        setreg(AX, 0, 2);
+        break;
+    case 0x4e: {
+        WIN32_FILE_ATTRIBUTE_DATA info;
+        if (!gameFilePath(address, path))
+            break;
+        if (!GetFileAttributesExA(path, GetFileExInfoStandard, &info)) {
+            flag(CF, true);
+            setreg(AX, 18, 2);
+        } else {
+            zero(mem + dta, 43);
+            mem[dta + 21] = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 16 : 32;
+            writem(dta + 26, info.nFileSizeLow, 4);
+            char name[13];
+            memString(address, name, sizeof(name), 0);
+            copy(mem + dta + 30, name, length(name) + 1);
+        }
+        break;
+    }
+    case 0x4f:
+        flag(CF, true);
+        setreg(AX, 18, 2);
+        break;
+    case 0x54:
+        setreg(AX, 0, 1);
+        break;
+    case 0x57:
+        setreg(CX, 0, 2);
+        setreg(DX, 0, 2);
+        break;
+    case 0x58:
+    case 0x59:
+        setreg(AX, 0, 2);
+        break;
+    default:
+        host_fault("Unsupported DOS service");
+        break;
+    }
+}
+static double fget(int n) {
+    return fpuStack[(fpuTop + n) & 7];
+}
+static void fset(int n, double v) {
+    fpuStack[(fpuTop + n) & 7] = v;
+}
+static void fpush(double v) {
+    fpuTop = (fpuTop - 1) & 7;
+    fset(0, v);
+}
+static double fpop() {
+    double v = fget(0);
+    fpuTop = (fpuTop + 1) & 7;
+    return v;
+}
+static void fcompare(double a, double b) {
+    fpuStatus &= ~0x4500;
+    if (a < b)
+        fpuStatus |= 0x100;
+    else if (a == b)
+        fpuStatus |= 0x4000;
+}
+static S64 integerFromDouble(double v) {
+    S64 converted;
+    U16 oldcw, newcw;
+    __asm {
+  fnstcw oldcw
+  mov ax,oldcw
+  or ax,0xc00
+  mov newcw,ax
+  fldcw newcw
+  fld v
+  fistp converted
+  fldcw oldcw
+    }
+    return converted;
+}
+static void host_fpu(U8 opcode, int segment) {
+    U16 oldip = c.ip;
+    U8 modrm = (U8)readm(linear(c.s[CS], oldip), 1);
+    int sub = (modrm >> 3) & 7, index = modrm & 7;
+    Operand a = decode(segment, false);
+    double value = 0, result = 0;
+    union {
+        U32 u;
+        float f;
+    } single;
+    union {
+        U64 u;
+        double f;
+    } real;
+    bool integer = opcode == 0xda || opcode == 0xdb || opcode == 0xde || opcode == 0xdf;
+    if (a.isreg) {
+        if (opcode == 0xd9) {
+            switch (modrm) {
+            case 0xd0:
+                return;
+            case 0xe0:
+                fset(0, -fget(0));
+                return;
+            case 0xe1:
+                if (fget(0) < 0)
+                    fset(0, -fget(0));
+                return;
+            case 0xe4:
+                fcompare(fget(0), 0);
+                return;
+            case 0xe5: {
+                double v = fget(0);
+                fpuStatus &= ~0x4700;
+                fpuStatus |= v == 0 ? 0x4000 : 0x400;
+                if (v < 0)
+                    fpuStatus |= 0x200;
+                return;
+            }
+            case 0xe8:
+                fpush(1);
+                return;
+            case 0xe9:
+                fpush(3.321928094887362);
+                return;
+            case 0xea:
+                fpush(1.4426950408889634);
+                return;
+            case 0xeb:
+                fpush(3.141592653589793);
+                return;
+            case 0xec:
+                fpush(0.3010299956639812);
+                return;
+            case 0xed:
+                fpush(0.6931471805599453);
+                return;
+            case 0xee:
+                fpush(0);
+                return;
+            case 0xf0:
+                fset(0, mathPow(2, fget(0)) - 1);
+                return;
+            case 0xf1: {
+                double v = fpop();
+                fset(0, fget(0) * mathLog(v) / 0.6931471805599453);
+                return;
+            }
+            case 0xf9: {
+                double v = fpop();
+                fset(0, fget(0) * mathLog(v + 1) / 0.6931471805599453);
+                return;
+            }
+            case 0xf6:
+                fpuTop = (fpuTop - 1) & 7;
+                return;
+            case 0xf7:
+                fpuTop = (fpuTop + 1) & 7;
+                return;
+            case 0xfa:
+                fset(0, mathSqrt(fget(0)));
+                return;
+            case 0xfc:
+                fset(0, (double)integerFromDouble(fget(0)));
+                return;
+            case 0xfd:
+                fset(0, fget(0) * mathPow(2, (double)integerFromDouble(fget(1))));
+                return;
+            case 0xfe:
+                fset(0, mathSin(fget(0)));
+                return;
+            case 0xff:
+                fset(0, mathCos(fget(0)));
+                return;
+            }
+            if (sub == 0) {
+                fpush(fget(index));
+                return;
+            }
+            if (sub == 1) {
+                value = fget(index);
+                fset(index, fget(0));
+                fset(0, value);
+                return;
+            }
+        }
+        if (opcode == 0xdb && (modrm == 0xe2 || modrm == 0xe3)) {
+            if (modrm == 0xe3) {
+                fpuTop = 0;
+                fpuStatus = 0;
+                fpuControl = 0x37f;
+            } else
+                fpuStatus &= ~255;
+            return;
+        }
+        if (opcode == 0xdf && modrm == 0xe0) {
+            setreg(AX, (fpuStatus & ~0x3800) | (fpuTop << 11), 2);
+            return;
+        }
+        if (opcode == 0xdd) {
+            if (sub == 0)
+                return;
+            if (sub == 2 || sub == 3) {
+                fset(index, fget(0));
+                if (sub == 3)
+                    fpop();
+                return;
+            }
+        }
+        if (opcode == 0xde && modrm == 0xd9) {
+            fcompare(fget(0), fget(1));
+            fpop();
+            fpop();
+            return;
+        }
+        if (opcode == 0xd8 || opcode == 0xdc || opcode == 0xde) {
+            double left = opcode == 0xd8 ? fget(0) : fget(index),
+                   right = opcode == 0xd8 ? fget(index) : fget(0);
+            int operation = sub;
+            if (opcode != 0xd8 && operation >= 4)
+                operation ^= 1;
+            switch (operation) {
+            case 0:
+                result = left + right;
+                break;
+            case 1:
+                result = left * right;
+                break;
+            case 2:
+            case 3:
+                fcompare(left, right);
+                if (sub == 3)
+                    fpop();
+                return;
+            case 4:
+                result = left - right;
+                break;
+            case 5:
+                result = right - left;
+                break;
+            case 6:
+                result = left / right;
+                break;
+            case 7:
+                result = right / left;
+                break;
+            }
+            fset(opcode == 0xd8 ? 0 : index, result);
+            if (opcode == 0xde)
+                fpop();
+            return;
+        }
+        host_fault("Unsupported FPU register operation");
+        return;
+    }
+    if (opcode == 0xd9 && sub == 5) {
+        fpuControl = (U16)readm(a.address, 2);
+        return;
+    }
+    if (opcode == 0xd9 && sub == 7) {
+        writem(a.address, fpuControl, 2);
+        return;
+    }
+    if (opcode == 0xdd && sub == 7) {
+        writem(a.address, (fpuStatus & ~0x3800) | (fpuTop << 11), 2);
+        return;
+    }
+    if (opcode == 0xd9 || opcode == 0xdb || opcode == 0xdd || opcode == 0xdf) {
+        if (sub == 0 || ((opcode == 0xdf || opcode == 0xdb) && sub == 5)) {
+            if (opcode == 0xd9) {
+                single.u = readm(a.address, 4);
+                value = single.f;
+            } else if (opcode == 0xdd) {
+                real.u = (U64)readm(a.address, 4) | ((U64)readm(a.address + 4, 4) << 32);
+                value = real.f;
+            } else if (opcode == 0xdb && sub == 5) {
+                U32 low = readm(a.address, 4), high = readm(a.address + 4, 4),
+                    exponent = readm(a.address + 8, 2);
+                value = ((double)high / 2147483648.0 + (double)low / 9223372036854775808.0) *
+                        mathPow(2, (double)((int)(exponent & 0x7fff) - 16383));
+                if (exponent & 0x8000)
+                    value = -value;
+            } else if (opcode == 0xdb)
+                value = (double)(S32)readm(a.address, 4);
+            else if (sub == 5)
+                value = (double)((S64)(S32)readm(a.address + 4, 4) << 32 | readm(a.address, 4));
+            else
+                value = (S16)readm(a.address, 2);
+            fpush(value);
+            return;
+        }
+        if (sub == 2 || sub == 3 || (opcode == 0xdf && sub == 7)) {
+            value = fget(0);
+            if (opcode == 0xd9) {
+                single.f = (float)value;
+                writem(a.address, single.u, 4);
+            } else if (opcode == 0xdd) {
+                real.f = value;
+                writem(a.address, (U32)real.u, 4);
+                writem(a.address + 4, (U32)(real.u >> 32), 4);
+            } else {
+                S64 v = integerFromDouble(value);
+                writem(a.address, (U32)v, opcode == 0xdf && sub != 7 ? 2 : 4);
+                if (opcode == 0xdf && sub == 7)
+                    writem(a.address + 4, (U32)(v >> 32), 4);
+            }
+            if (sub == 3 || sub == 7)
+                fpop();
+            return;
+        }
+    }
+    if (opcode == 0xd8 || opcode == 0xda || opcode == 0xdc || opcode == 0xde) {
+        if (integer)
+            value = opcode == 0xde ? (S16)readm(a.address, 2) : (S32)readm(a.address, 4);
+        else if (opcode == 0xd8) {
+            single.u = readm(a.address, 4);
+            value = single.f;
+        } else {
+            real.u = (U64)readm(a.address, 4) | ((U64)readm(a.address + 4, 4) << 32);
+            value = real.f;
+        }
+        double left = fget(0);
+        switch (sub) {
+        case 0:
+            result = left + value;
+            break;
+        case 1:
+            result = left * value;
+            break;
+        case 2:
+        case 3:
+            fcompare(left, value);
+            if (sub == 3)
+                fpop();
+            return;
+        case 4:
+            result = left - value;
+            break;
+        case 5:
+            result = value - left;
+            break;
+        case 6:
+            result = left / value;
+            break;
+        case 7:
+            result = value / left;
+            break;
+        }
+        fset(0, result);
+        return;
+    }
+    host_fault("Unsupported FPU memory operation");
+}
+static void host_interrupt(U8 n) {
+    // Microsoft C's inline floating-point interrupt encoding: INT 34..3B
+    // replaces D8..DF, followed by the same ModR/M and displacement bytes.
+    if (n >= 0x34 && n <= 0x3b) {
+        host_fpu((U8)(0xd8 + n - 0x34), -1);
+        return;
+    }
+    if (n == 0x3d)
+        return;
+    if (n == 0x3c) {
+        U8 prefix = fetch8();
+        int s = prefix == 0x26 ? ES : prefix == 0x2e ? CS : prefix == 0x36 ? SS : DS;
+        U8 next = fetch8();
+        if (next == 0xcd) {
+            U8 number = fetch8();
+            if (number >= 0x34 && number <= 0x3b) {
+                host_fpu((U8)(0xd8 + number - 0x34), s);
+                return;
+            }
+        }
+        host_fault("Unsupported floating-point prefix");
+        return;
+    }
+    U16 offset = (U16)readm(n * 4, 2), seg = (U16)readm(n * 4 + 2, 2);
+    if (seg != 0xf000) {
+        push(c.flags, 2);
+        push(c.s[CS], 2);
+        push(c.ip, 2);
+        c.flags &= ~(IFL | TF);
+        c.s[CS] = seg;
+        c.ip = offset;
+        return;
+    }
+    if (n == 0x21)
+        dosInterrupt();
+    else if (n == 0x20) {
+        stopped = true;
+    } else {
+        biosInterrupt(n);
+        if (n == 8)
+            host_interrupt(0x1c);
+    }
+}
+static U32 host_in(U16 port, int width) {
+    if (port == 0x61)
+        return speakerPort;
+    if (port == 0x3da)
+        return (timeGetTime() & 1) ? 9 : 0;
+    return 0;
+}
+static void host_out(U16 port, U32 value, int width) {
+    if (port == 0x61)
+        speakerPort = value;
+    else if (port >= 0x40 && port <= 0x42) {
+        int channel = port - 0x40;
+        if (pitPhase[channel] == 0) {
+            pitLatch[channel] = value & 255;
+            pitPhase[channel] = 1;
+        } else {
+            pitLatch[channel] |= (value & 255) << 8;
+            pitPhase[channel] = 0;
+            if (channel == 0)
+                pitDivisor = pitLatch[0] ? pitLatch[0] : 65536;
+        }
+    } else if (port == 0x43) {
+        int channel = (value >> 6) & 3;
+        if (channel < 3)
+            pitPhase[channel] = 0;
+    }
+}
+static HWAVEOUT audio;
+static WAVEHDR audioHeaders[4];
+static short audioBuffers[4][1024];
+static U32 audioPhase;
+static void updateAudio() {
+    if (!audio)
+        return;
+    for (int b = 0; b < 4; b++)
+        if (audioHeaders[b].dwFlags & WHDR_DONE) {
+            U32 divisor = pitLatch[2] ? pitLatch[2] : 65536;
+            U32 increment = 1193182u * 256u / divisor;
+            for (int i = 0; i < 1024; i++) {
+                audioPhase += increment;
+                audioBuffers[b][i] =
+                    (speakerPort & 3) == 3 ? ((audioPhase / 2822400u) & 1 ? 3000 : -3000) : 0;
+            }
+            audioHeaders[b].dwFlags &= ~WHDR_DONE;
+            waveOutWrite(audio, &audioHeaders[b], sizeof(WAVEHDR));
+        }
+}
+static void initAudio() {
+    WAVEFORMATEX format;
+    zero(&format, sizeof(format));
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = 1;
+    format.nSamplesPerSec = 22050;
+    format.wBitsPerSample = 16;
+    format.nBlockAlign = 2;
+    format.nAvgBytesPerSec = 44100;
+    if (waveOutOpen(&audio, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        audio = 0;
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        zero(&audioHeaders[i], sizeof(WAVEHDR));
+        audioHeaders[i].lpData = (LPSTR)audioBuffers[i];
+        audioHeaders[i].dwBufferLength = sizeof(audioBuffers[i]);
+        waveOutPrepareHeader(audio, &audioHeaders[i], sizeof(WAVEHDR));
+        audioHeaders[i].dwFlags |= WHDR_DONE;
+    }
+}
+static void convertPixels() {
+    U32 palette[4] = {0, 0x00ffff, 0xff00ff, 0xffffff};
+    int mode = mem[0x449];
+    if (mode == 4 || mode == 5) {
+        for (int y = 0; y < 200; y++)
+            for (int x = 0; x < 320; x++) {
+                U32 col = palette[(mem[0xb8000 + (y & 1) * 8192 + (y >> 1) * 80 + (x >> 2)] >>
+                                   (6 - (x & 3) * 2)) &
+                                  3];
+                int p = y * 1280 + x * 2;
+                pixels[p] = pixels[p + 1] = pixels[p + 640] = pixels[p + 641] = col;
+            }
+    } else
+        zero(pixels, sizeof(pixels));
+}
+static LRESULT CALLBACK windowProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
+    switch (message) {
+    case WM_CLOSE:
+        stopped = true;
+        DestroyWindow(w);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_CHAR:
+        if (wp >= 32 && wp <= 126 || wp == 13 || wp == 8 || wp == 27 || wp == 9)
+            enqueue((U16)(((lp >> 16) & 255) << 8) | (U8)wp);
+        return 0;
+    case WM_KEYDOWN:
+        if (wp >= VK_F1 && wp <= VK_F10)
+            enqueue((U16)((0x3b + wp - VK_F1) << 8));
+        else if (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_UP || wp == VK_DOWN || wp == VK_HOME ||
+                 wp == VK_END || wp == VK_DELETE)
+            enqueue((U16)(((lp >> 16) & 255) << 8));
+        return 0;
+    case WM_PAINT: {
+        paintCount++;
+        PAINTSTRUCT paint;
+        HDC dc = BeginPaint(w, &paint);
+        RECT client;
+        GetClientRect(w, &client);
+        FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        convertPixels();
+        BITMAPINFO info;
+        zero(&info, sizeof(info));
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = 640;
+        info.bmiHeader.biHeight = -400;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        int width = client.right, height = client.bottom;
+        if (width * 400 > height * 640)
+            width = height * 640 / 400;
+        else
+            height = width * 400 / 640;
+        int left = (client.right - width) / 2, top = (client.bottom - height) / 2;
+        SetStretchBltMode(dc, COLORONCOLOR);
+        StretchDIBits(dc, left, top, width, height, 0, 0, 640, 400, pixels, &info, DIB_RGB_COLORS,
+                      SRCCOPY);
+        if (mem[0x449] == 3) {
+            HFONT font = CreateFontA(-height / 25, width / 80, 0, 0, FW_NORMAL, 0, 0, 0,
+                                     OEM_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                     NONANTIALIASED_QUALITY, FIXED_PITCH, "Terminal");
+            HGDIOBJ old = SelectObject(dc, font);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, RGB(192, 192, 192));
+            for (int y = 0; y < 25; y++) {
+                char line[81];
+                for (int x = 0; x < 80; x++)
+                    line[x] = mem[0xb8000 + (y * 80 + x) * 2];
+                line[80] = 0;
+                TextOutA(dc, left, top + y * height / 25, line, 80);
+            }
+            SelectObject(dc, old);
+            DeleteObject(font);
+        }
+        EndPaint(w, &paint);
+        return 0;
+    }
+    }
+    return DefWindowProcA(w, message, wp, lp);
+}
+static void makeWindow() {
+    WNDCLASSA cls;
+    zero(&cls, sizeof(cls));
+    cls.lpfnWndProc = windowProc;
+    cls.hInstance = GetModuleHandleA(0);
+    cls.hCursor = LoadCursorA(0, IDC_ARROW);
+    cls.lpszClassName = "WoFNativeWindow";
+    RegisterClassA(&cls);
+    RECT r = {0, 0, 960, 600};
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    window =
+        CreateWindowA(cls.lpszClassName, "Wheel of Fortune", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                      CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, cls.hInstance, 0);
+    if (!window) {
+        host_fault("Cannot create game window");
+        return;
+    }
+    ShowWindow(window, hiddenWindow ? SW_HIDE : SW_SHOW);
+    UpdateWindow(window);
+    initAudio();
+}
+static char *argument(char *p, char *out) {
+    while (*p == ' ' || *p == '\t')
+        p++;
+    bool quoted = false;
+    int n = 0;
+    while (*p && (quoted || *p != ' ' && *p != '\t')) {
+        if (*p == '"')
+            quoted = !quoted;
+        else if (n < MAX_PATH - 1)
+            out[n++] = *p;
+        p++;
+    }
+    out[n] = 0;
+    return p;
+}
+static U32 decimal(const char *p) {
+    U32 v = 0;
+    while (*p >= '0' && *p <= '9')
+        v = v * 10 + *p++ - '0';
+    return v;
+}
+static void loadScript() {
+    static U8 data[16384];
+    U32 size;
+    if (!scriptPath[0])
+        return;
+    if (!loadFile(scriptPath, data, sizeof(data) - 1, &size)) {
+        host_fault("Cannot read input script");
+        return;
+    }
+    data[size] = 0;
+    char *p = (char *)data;
+    while (*p && scriptCount < 512) {
+        while (*p == ' ' || *p == '\r' || *p == '\n')
+            p++;
+        if (!*p)
+            break;
+        scriptTimes[scriptCount] = decimal(p);
+        while (*p >= '0' && *p <= '9')
+            p++;
+        while (*p == ' ')
+            p++;
+        scriptKeys[scriptCount] = (U16)decimal(p);
+        scriptCount++;
+        while (*p && *p != '\n')
+            p++;
+    }
+}
+static void nativeInitializeCsv() {
+    char path[MAX_PATH];
+    U32 count = 0;
+    U8 records[336];
+    wsprintfA(path, "%s\\PUZZLES.CSV", gameRoot);
+    U32 begun = timeGetTime();
+    if (!loadCsvNative(path, readm(0x46c, 4), &count, records)) {
+        host_fault("CSV must be valid and contain 1..100,000 playable puzzles");
+        return;
+    }
+    csvInitialized = true;
+    writem(0x40000 + GAME_PUZZLE_COUNT, count, 4);
+    copy(mem + 0x40000 + GAME_RECORDS, records, 336);
+    c.flags &= ~(CF | DF);
+    c.ip = (U16)pop(2);
+    c.s[CS] = (U16)pop(2);
+    char message[128];
+    wsprintfA(message, "Loaded %u playable CSV puzzles in %u ms", count, timeGetTime() - begun);
+    writeLog(message);
+}
+// Entry 3 precedes the assembled board-copy routine. Choose and persist only
+// the round that is actually starting; unused initial reservoir rows stay unseen.
+static void nativeClaimRound() {
+    char path[MAX_PATH];
+    U8 record[84];
+    U32 total = 0;
+    wsprintfA(path, "%s\\PUZZLES.CSV", gameRoot);
+    int result = historySelect(path, record, &total);
+    if (result) {
+        if (result == 1)
+            host_fault(historyError);
+        else {
+            writeLog("Puzzle history exhausted; no new cycle was requested.");
+            stopped = true;
+            exitCode = 2;
+        }
+        return;
+    }
+    U32 round = readm(linear(c.s[DS], 0x4808), 2);
+    // The assembly wraps the record index for CSVs with fewer than four rows.
+    U32 slot = round % (total < 4 ? total : 4);
+    copy(mem + 0x40000 + GAME_RECORDS + slot * 84, record, 84);
+    writem(0x40000 + GAME_PUZZLE_COUNT, total, 4);
+    writeLog("Claimed an unseen answer in shared history for the current round.");
+    // Execute the jump at entry 3 once, avoiding a repeated interception.
+    cpu_step();
+}
+static void loadGame() {
+    zero(&c, sizeof(c));
+    zero(mem, sizeof(mem));
+    U32 h = game_image[8] * 16 + (game_image[9] << 12), size = sizeof(game_image) - h;
+    copy(mem + 0x10000, game_image + h,
+         size); // Relocations are read from the MZ header, not its loaded image.
+    U32 count = game_image[6] | (game_image[7] << 8),
+        table = game_image[24] | (game_image[25] << 8);
+    for (U32 n = 0; n < count; n++) {
+        U32 p = table + n * 4, off = game_image[p] | (game_image[p + 1] << 8),
+            seg = game_image[p + 2] | (game_image[p + 3] << 8), a = 0x10000 + seg * 16 + off;
+        writem(a, readm(a, 2) + 0x1000, 2);
+    }
+    c.s[CS] = (U16)(0x1000 + game_image[22] + (game_image[23] << 8));
+    c.ip = (U16)(game_image[20] | (game_image[21] << 8));
+    c.s[SS] = (U16)(0x1000 + game_image[14] + (game_image[15] << 8));
+    c.r[SP] = game_image[16] | (game_image[17] << 8);
+    c.s[DS] = c.s[ES] = 0x0ff0;
+    c.flags = IFL | 2;
+    writem(0x0ff00, 0x20cd, 2);
+    writem(0x0ff02, 0xa000, 2);
+    writem(0x0ff2c, 0x0800, 2);
+    mem[0x0ff80] = 0;
+    mem[0x0ff81] = 13;
+    const char environment[] = "PATH=C:\\;\0COMSPEC=C:\\COMMAND.COM\0\0\1\0WOF.EXE\0";
+    copy(mem + 0x8000, environment, sizeof(environment));
+    for (U32 n = 0; n < 256; n++) {
+        writem(n * 4, n * 16, 2);
+        writem(n * 4 + 2, 0xf000, 2);
+        files[n] = INVALID_HANDLE_VALUE;
+    }
+    for (U32 ch = 0; ch < 128; ch++)
+        for (U32 row = 0; row < 8; row++) {
+            U8 bits = (U8)font8x8_basic[ch][row], reverse = 0;
+            for (int b = 0; b < 8; b++)
+                reverse |= ((bits >> b) & 1) << (7 - b);
+            mem[0xf8000 + ch * 8 + row] = reverse;
+            mem[0xffa6e + ch * 8 + row] = reverse;
+        }
+    writem(0x10c, 0x8000, 2);
+    writem(0x10e, 0xf000, 2);
+    writem(0x7c, 0x8400, 2);
+    writem(0x7e, 0xf000, 2);
+    writem(0x410, 0x21, 2);
+    writem(0x413, 640, 2);
+    mem[0x449] = 3;
+    writem(0x44a, 80, 2);
+    writem(0x480, 0x1e, 2);
+    writem(0x482, 0x3e, 2);
+    dta = 0xff80;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    writem(0x46c, ((now.wHour * 3600 + now.wMinute * 60 + now.wSecond) * 182u) / 10, 4);
+    mathLibrary = LoadLibraryA("msvcrt.dll");
+    mathPow = (double(__cdecl *)(double, double))GetProcAddress(mathLibrary, "pow");
+    mathSin = (double(__cdecl *)(double))GetProcAddress(mathLibrary, "sin");
+    mathCos = (double(__cdecl *)(double))GetProcAddress(mathLibrary, "cos");
+    mathSqrt = (double(__cdecl *)(double))GetProcAddress(mathLibrary, "sqrt");
+    mathLog = (double(__cdecl *)(double))GetProcAddress(mathLibrary, "log");
+}
+static void artifact(const char *name, const void *data, U32 size) {
+    if (!statePath[0])
+        return;
+    char path[MAX_PATH];
+    wsprintfA(path, "%s.%s", statePath, name);
+    saveFile(path, data, size);
+}
+static void scenarioPoll() {
+    U32 ds = 0x2ef30;
+    if (scenario == 3 && csvInitialized && keyHead >= 8 && instruction_ip == 0x4d35) {
+        writeLog("Round scenario completed");
+        scenarioCompleted = stopped = true;
+        return;
+    }
+    if (scenario == 1 && csvInitialized && keyHead >= 8 && !scenarioStarted &&
+        instruction_ip == 0x4d35) {
+        const U8 stub[] = {0xc7, 0x06, 0x08, 0x48, 0x03, 0x00, 0xc7, 0x06, 0x04, 0x48, 0x00, 0x00,
+                           0xc7, 0x06, 0xb0, 0x28, 0xe8, 0x03, 0xe8, 0xa4, 0x11, 0xeb, 0xfe};
+        copy(mem + 0x10ec0, stub, sizeof(stub));
+        c.ip = 0xec0;
+        scenarioStarted = true;
+        return;
+    }
+    if (scenario == 1 && scenarioStarted) {
+        U32 caller = readm(linear(c.s[SS], reg(SP, 2)), 2);
+        if (!freeCaptured && instruction_ip == 0x4d48 && caller == 0x422f) {
+            U8 data[80];
+            copy(data, mem + ds + 0x7bba, 52);
+            copy(data + 52, mem + ds + 0x7bf0, 26);
+            writem(0x7f000, readm(ds + 0x9cd4, 2), 2);
+            copy(data + 78, mem + 0x7f000, 2);
+            artifact("bonus-free.bin", data, 80);
+            freeCaptured = true;
+        }
+        if (freeCaptured && scriptIndex == scriptCount && readm(ds + 0x480c, 2) == 1 &&
+            !mem[ds + 0x7baf + 'C'] && !mem[ds + 0x7baf + 'D'] && !mem[ds + 0x7baf + 'M'] &&
+            !mem[ds + 0x7baf + 'A']) {
+            writeLog("Bonus scenario completed");
+            scenarioCompleted = stopped = true;
+        }
+    }
+    if (scenario == 2 && meterSeen && !readm(0x40000 + GAME_METER_ACTIVE, 1) &&
+        (instruction_ip == 0x4d35 ||
+         instruction_ip == 0x4d48 && readm(linear(c.s[SS], reg(SP, 2)), 2) == 0x08d6)) {
+        U16 summary[6] = {startFrame,
+                          startSlot,
+                          (U16)readm(ds + 0x68e, 2),
+                          (U16)readm(ds + 0x690, 2),
+                          (U16)readm(0x40000 + GAME_LOCKED_STRENGTH, 2),
+                          (U16)readm(0x40000 + GAME_SELECTED_PHASE, 2)};
+        artifact("spin.bin", summary, sizeof(summary));
+        artifact("trace.bin", meterTrace, meterCount);
+        writeLog("Strength scenario completed");
+        scenarioCompleted = stopped = true;
+    }
+}
+static void updateHost() {
+    U32 now = timeGetTime(), elapsed = now - startTime;
+    MSG message;
+    while (PeekMessageA(&message, 0, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT)
+            stopped = true;
+        TranslateMessage(&message);
+        DispatchMessageA(&message);
+    }
+    timerDebt += (double)(now - lastUpdate) * 1193.182;
+    lastUpdate = now;
+    if (timerDebt >= pitDivisor && (c.flags & IFL)) {
+        timerDebt -= pitDivisor;
+        host_interrupt(8);
+    }
+    if (scenario == 2 && readm(0x40000 + GAME_METER_ACTIVE, 1)) {
+        if (!meterSeen) {
+            meterSeen = true;
+            meterTime = now;
+            startFrame = (U16)readm(0x2ef30 + 0x68e, 2);
+            startSlot = (U16)readm(0x2ef30 + 0x690, 2);
+        }
+        U8 level = (U8)readm(0x40000 + GAME_STRENGTH_LEVEL, 2);
+        if (meterCount < 256 && (!meterCount || meterTrace[meterCount - 1] != level))
+            meterTrace[meterCount++] = level;
+        if (level == 24)
+            artifact("meter.bin", mem + 0xb8000, 16384);
+    }
+    if (now - frameTime >= 16) {
+        frameTime = now;
+        if (window) {
+            InvalidateRect(window, 0, FALSE);
+            if (hiddenWindow)
+                SendMessageA(window, WM_PAINT, 0, 0);
+        }
+        updateAudio();
+    }
+    if (testMode && elapsed >= timeoutMs) {
+        stopped = true;
+        if (scenario && !scenarioCompleted) {
+            exitCode = 2;
+            writeLog("Scenario timed out");
+        }
+    }
+}
+static void saveState() {
+    char text[1024];
+    U32 ds = 0x2ef30;
+    char board[53], category[13];
+    memString(ds + 0x7b7a, board, 53, 0);
+    memString(ds + 0x7c98, category, 13, 0);
+    wsprintfA(
+        text,
+        "exit=%u\r\nfault=%u\r\nmode=%u\r\nround=%u\r\nplayer=%u\r\nkeys=%u\r\nsteps=%u\r\npaint_"
+        "frames=%u\r\naudio=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%s\r\ncategory=%s\r\n",
+        exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
+        keyHead, steps, paintCount, audio ? 1 : 0, c.s[CS], c.ip, board, category);
+    saveFile(statePath, text, length(text));
+    saveFile(capturePath, mem + 0xb8000, 16384);
+    saveFile(memoryPath, mem, sizeof(mem));
+}
+static void cpuProbe(const char *input, const char *output) {
+    U8 *source = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x400000);
+    U32 size = 0;
+    if (!source || !loadFile(input, source, 0x400000, &size) || size < 8 || source[0] != 'W' ||
+        source[1] != 'C' || source[2] != 'P' || source[3] != 'U')
+        ExitProcess(2);
+    U32 count = *(U32 *)(source + 4);
+    if (count > 2048 || size != 8 + count * (4 + sizeof(Cpu) + 64 + 1024))
+        ExitProcess(3);
+    U32 outputSize = 8 + count * (4 + sizeof(Cpu) + 1024);
+    U8 *result = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, outputSize);
+    if (!result)
+        ExitProcess(4);
+    copy(result, "WOUT", 4);
+    *(U32 *)(result + 4) = count;
+    U8 *in = source + 8;
+    U8 *out = result + 8;
+    for (U32 n = 0; n < count; n++) {
+        U32 instructions = *(U32 *)in;
+        in += 4;
+        copy(&c, in, sizeof(Cpu));
+        in += sizeof(Cpu);
+        zero(mem, 0x100000);
+        zero(heapUsed, sizeof(heapUsed));
+        zero(heapSizes, sizeof(heapSizes));
+        copy(mem + linear(c.s[CS], c.ip), in, 64);
+        in += 64;
+        copy(mem + 0x20000, in, 1024);
+        in += 1024;
+        stopped = faulted = false;
+        for (U32 i = 0; i < instructions && !stopped; i++)
+            cpu_step();
+        *(U32 *)out = faulted ? 1 : 0;
+        out += 4;
+        copy(out, &c, sizeof(Cpu));
+        out += sizeof(Cpu);
+        copy(out, mem + 0x20000, 1024);
+        out += 1024;
+    }
+    stopped = faulted = false;
+    saveFile(output, result, outputSize);
+    HeapFree(GetProcessHeap(), 0, source);
+    HeapFree(GetProcessHeap(), 0, result);
+}
+extern "C" void WINAPI WinMainCRTStartup() {
+    char arg[MAX_PATH], value[MAX_PATH], probePath[MAX_PATH], csvProbe[MAX_PATH],
+        historyProbe[MAX_PATH];
+    probePath[0] = csvProbe[0] = historyProbe[0] = 0;
+    char *p = GetCommandLineA();
+    p = argument(p, arg);
+    GetModuleFileNameA(0, gameRoot, MAX_PATH);
+    for (int i = length(gameRoot) - 1; i >= 0; i--)
+        if (gameRoot[i] == '\\') {
+            gameRoot[i] = 0;
+            break;
+        }
+    while (*p) {
+        p = argument(p, arg);
+        if (!arg[0])
+            break;
+        if (lstrcmpA(arg, "--hidden-window") == 0) {
+            hiddenWindow = true;
+            testMode = true;
+        } else if (lstrcmpA(arg, "--scenario") == 0) {
+            p = argument(p, value);
+            scenario = lstrcmpA(value, "bonus") == 0      ? 1
+                       : lstrcmpA(value, "strength") == 0 ? 2
+                       : lstrcmpA(value, "round") == 0    ? 3
+                                                          : 0;
+            testMode = true;
+        } else if (lstrcmpA(arg, "--interpret-csv") == 0)
+            interpretCsv = true;
+        else if (lstrcmpA(arg, "--history") == 0)
+            p = argument(p, historyPath);
+        else if (lstrcmpA(arg, "--no-history") == 0)
+            noHistory = true;
+        else if (lstrcmpA(arg, "--new-cycle") == 0)
+            allowNewCycle = true;
+        else if (lstrcmpA(arg, "--history-probe") == 0) {
+            p = argument(p, historyProbe);
+            headless = true;
+        } else if (lstrcmpA(arg, "--csv-probe") == 0) {
+            p = argument(p, csvProbe);
+            headless = true;
+        } else if (lstrcmpA(arg, "--cpu-probe") == 0) {
+            p = argument(p, probePath);
+            headless = true;
+        } else if (lstrcmpA(arg, "--headless") == 0) {
+            headless = true;
+            testMode = true;
+        } else if (lstrcmpA(arg, "--game") == 0)
+            p = argument(p, gameRoot);
+        else if (lstrcmpA(arg, "--capture") == 0)
+            p = argument(p, capturePath);
+        else if (lstrcmpA(arg, "--memory") == 0)
+            p = argument(p, memoryPath);
+        else if (lstrcmpA(arg, "--state") == 0)
+            p = argument(p, statePath);
+        else if (lstrcmpA(arg, "--script") == 0) {
+            p = argument(p, scriptPath);
+            testMode = true;
+        } else if (lstrcmpA(arg, "--timeout") == 0) {
+            p = argument(p, value);
+            timeoutMs = decimal(value);
+            testMode = true;
+        }
+    }
+    if (csvProbe[0]) {
+        U8 result[340];
+        U32 count;
+        bool ok = loadCsvNative(csvProbe, 1987, &count, result + 4);
+        *(U32 *)result = count;
+        saveFile(statePath, result, sizeof(result));
+        ExitProcess(ok ? 0 : 1);
+    }
+    if (probePath[0]) {
+        cpuProbe(probePath, statePath);
+        ExitProcess(0);
+    }
+    if (!noHistory && !historyPath[0] && !historyDefaultPath()) {
+        if (!headless)
+            MessageBoxA(0, "Cannot create the shared WoF history directory in Common AppData.",
+                        "Wheel of Fortune", MB_OK | MB_ICONERROR);
+        ExitProcess(1);
+    }
+    if (historyProbe[0]) {
+        U8 result[88] = {0};
+        int status = historySelect(historyProbe, result + 4, (U32 *)result);
+        saveFile(statePath, result, sizeof(result));
+        ExitProcess(status);
+    }
+    char logPath[MAX_PATH];
+    wsprintfA(logPath, "%s\\wof-native.log", gameRoot);
+    logHandle = CreateFileA(logPath, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, 0);
+    writeLog("Wheel of Fortune native Win32 compatibility engine");
+    timeBeginPeriod(1);
+    loadGame();
+    loadScript();
+    if (!headless)
+        makeWindow();
+    startTime = frameTime = lastUpdate = timeGetTime();
+    while (!stopped) {
+        for (int i = 0; i < 20000 && !stopped; i++) {
+            if (!interpretCsv && c.s[CS] == 0x4000 && c.ip == 0) {
+                nativeInitializeCsv();
+            } else if (!noHistory && c.s[CS] == 0x4000 && c.ip == 3) {
+                nativeClaimRound();
+            } else if (c.s[CS] == 0xf000) {
+                U8 n = (U8)(c.ip / 16);
+                biosInterrupt(n);
+                c.ip = (U16)pop(2);
+                c.s[CS] = (U16)pop(2);
+                c.flags = pop(2) | 2;
+                if (n == 8)
+                    host_interrupt(0x1c);
+            } else
+                cpu_step();
+            steps++;
+        }
+        updateHost();
+        Sleep(1);
+    }
+    saveState();
+    if (audio) {
+        waveOutReset(audio);
+        for (int i = 0; i < 4; i++)
+            waveOutUnprepareHeader(audio, &audioHeaders[i], sizeof(WAVEHDR));
+        waveOutClose(audio);
+    }
+    for (int i = 5; i < 256; i++)
+        if (files[i] != INVALID_HANDLE_VALUE)
+            CloseHandle(files[i]);
+    if (logHandle != INVALID_HANDLE_VALUE)
+        CloseHandle(logHandle);
+    timeEndPeriod(1);
+    ExitProcess(exitCode);
+}
+// Compiler support routines used by the x86 optimizer; no C runtime is needed.
+extern "C" __declspec(naked) void _allmul() {
+    __asm {
+  push ebx
+  mov eax,[esp+8]
+  mov ecx,[esp+16]
+  mul ecx
+  mov ebx,edx
+  mov ecx,eax
+  mov eax,[esp+12]
+  imul eax,[esp+16]
+  add ebx,eax
+  mov eax,[esp+20]
+  imul eax,[esp+8]
+  add ebx,eax
+  mov eax,ecx
+  mov edx,ebx
+  pop ebx
+  ret 16
+    }
+}
+extern "C" __declspec(naked) void _aullshr() {
+    __asm {
+  cmp cl,64
+  jae clearResult
+  cmp cl,32
+  jae highOnly
+  shrd eax,edx,cl
+  shr edx,cl
+  ret
+ highOnly:
+  mov eax,edx
+  xor edx,edx
+  and cl,31
+  shr eax,cl
+  ret
+ clearResult:
+  xor eax,eax
+  xor edx,edx
+  ret
+    }
+}
+#pragma optimize("", off)
+extern "C" void *__cdecl memcpy(void *destination, const void *source, unsigned int size) {
+    volatile U8 *d = (volatile U8 *)destination;
+    const volatile U8 *s = (const volatile U8 *)source;
+    while (size--)
+        *d++ = *s++;
+    return destination;
+}
+extern "C" void *__cdecl memset(void *destination, int value, unsigned int size) {
+    volatile U8 *d = (volatile U8 *)destination;
+    while (size--)
+        *d++ = (U8)value;
+    return destination;
+}
+#pragma optimize("", on)

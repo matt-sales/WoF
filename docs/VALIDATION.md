@@ -1,5 +1,28 @@
 # Validation
 
+## Maintained Windows version
+
+Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
+
+- PE32 x86 / Windows 5.01 header and explicit legacy system API import audit.
+- 1,038 deterministic instruction comparisons against Unicorn, checking registers, defined flags and memory.
+- Nine DOS heap fixtures cover allocation, free/reuse, grow/shrink, invalid blocks, double-free and out-of-memory behavior.
+- 17 CSV fixtures against the reference parser, including the installed collection, quoting/BOM/multiline fields, invalid input, categories and the 100,000-row boundary.
+- Shared history persistence, normalized-answer identity across edits/reordering/category changes, duplicate suppression, exhaustion and retained cycles.
+- 24 concurrent process claims with no repeated answers.
+- Malformed history and invalid CSV failures that preserve existing records; a 100,000-answer seen set and newly appended answers. The local complete-history filtering check took about 0.4 seconds.
+- Two normal round-loading launches sharing a history file: exactly one claim per launched round, distinct answers, no future-round claims, unchanged CSV.
+- Original-game integration scenarios for the installed CSV, a 100,000-row CSV, free RSTLNE plus three consonants/one vowel, and deterministic F1 strength selection with the opaque puzzle cover.
+- Default-path startup created the Common AppData application directory and exited normally without claiming a puzzle.
+- A real Win32 hidden window drawing hundreds of GDI frames and opening the WinMM audio stream during the strength scenario. Captured CGA screens were inspected.
+- The original wheel's complete 72-entry floating-point-derived delay table matched the reference values.
+
+Run `native/Test.ps1 -GameRoot <local-game-directory>` to reproduce the native checks. Tests use copied assets and isolated history, leaving the playing collection/history untouched. Reports, captures and memory snapshots go under `native/build/validation/`. A report pass covers its scripted paths; it is not proof of every scoring/prize path, every complete game, subjective sound quality or prolonged gameplay. XP, 7, 8 and 10 have not been runtime-tested.
+
+## Historical DOS foundation
+
+DOSBox compatibility is no longer maintained. The following records the original development checks and assembly foundation embedded into the Windows engine.
+
 The current sources reproduce the installed 217,079-byte MENU.EXE, with 25 MZ relocations. It requires a 386 or newer DOS CPU and retains the original graphics and wheel values.
 
 ## Automated checks

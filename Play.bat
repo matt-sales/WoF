@@ -1,2 +1,6 @@
 @echo off
-"%~dp0upgrade\dosbox\dosbox.exe" --noprimaryconf --nolocalconf --set core=dynamic --set cpu_cycles=200000 --set mididevice=none "%~dp0menu.exe"
+if not exist "%~dp0wof.exe" (
+    echo wof.exe is missing. Build the Windows version; see README.md.
+    exit /b 1
+)
+"%~dp0wof.exe" %*

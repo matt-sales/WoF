@@ -1,40 +1,29 @@
-# Wheel of Fortune CSV engine
+# Wheel of Fortune for Windows
 
-Source patches for the 1987 ShareData DOS Wheel of Fortune game. The original game executable and graphics are required locally and are not included.
+A standalone Windows engine for the 1987 ShareData Wheel of Fortune game, preserving its original screens, artwork and gameplay. Run `wof.exe` directly or use `Play.bat`. DOSBox is no longer the maintained playing environment.
+
+The original game executable and graphics are required for a local build and are not included in this repository. Personal puzzle collections and generated executables are also excluded.
 
 - Read up to 100,000 playable puzzles directly from an editable CSV.
-- Accept custom categories with limits that keep text within the original display.
-- Reveal RSTLNE in the bonus round, then choose three consonants and one vowel.
-- Choose human spin strength with an oscillating bar and F1; computer players keep their original random spins.
-- Hide the puzzle while choosing strength, then restore it before the wheel spins.
-- Remove the detached pixel in both front-facing Vanna sprites with a reproducible asset patch.
-
-## Build on Windows
-
-Requirements: Python 3.10+, NASM (tested with 2.16.03), Unicorn 2.1.4, and DOSBox Staging (tested with 0.83.1). Keep an untouched original EXEPACK `MENU.EXE`; the builder checks the expected instructions before applying patches. An already patched executable cannot be used as the original.
-
-```powershell
-python -m pip install -r .\upgrade\requirements-test.txt
-.\upgrade\Rebuild.ps1 -GameRoot 'C:\games\Wheel_Of_Fortune' -NoInstall
-```
-
-The default original is `GameRoot\backup-before-expanded-puzzles\menu.exe`. Use `-OriginalExe 'C:\path\original\MENU.EXE'` for a different location. The game directory must have `PUZZLES.CSV` and the original `girl.dat`, `wheels.dat`, `values.dat`, `champs.dat`, and `clist.dat` assets. Copy `PUZZLES.example.csv` to `PUZZLES.CSV` if starting a new database.
-
-NASM and DOSBox are found in the existing installation's `upgrade\nasm.exe` and `upgrade\dosbox\dosbox.exe`, or on PATH. Alternatively pass `-Nasm 'C:\tools\nasm.exe' -DosBox 'C:\tools\dosbox.exe'`. Python is invoked as `python` from PATH, so activating a virtual environment works.
-
-The build assembles the extension, patches a copy of the original executable, checks the CSV, runs 21 tests against the real machine code, and runs four DOSBox scenarios. Outputs and reports are in `upgrade/build/`. `-NoInstall` leaves the installed game untouched; omit it to replace the installed `menu.exe` after validation. Preserve a backup before installation. `-SkipDosBox` is available for development and does not establish DOSBox compatibility.
-
-The sprite correction is separate and accepts only the original expected bytes:
-
-```powershell
-.\upgrade\Fix-CharacterPixel.ps1 -Source 'C:\backup\girl.dat' -Output 'C:\games\Wheel_Of_Fortune\girl.dat'
-```
-
-Keep the original asset. Applying this patch again to the corrected file fails intentionally.
+- Accept custom categories, with display limits that protect the original screen layout.
+- Share seen-answer history across players and Windows accounts on the same computer.
+- Give RSTLNE in the bonus round, followed by three other consonants and one other vowel.
+- Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins.
+- Correct the detached pixel in both front-facing Vanna sprites.
 
 ## Play and edit puzzles
 
-Place `Play.bat` beside the game's `menu.exe` with DOSBox Staging at `upgrade\dosbox\dosbox.exe`. The launcher uses the dynamic core and 200,000 cycles to reduce the loading pause. Python is needed for building and optional validation, not for playing.
+Keep `wof.exe`, `PUZZLES.CSV`, `girl.dat`, `wheels.dat`, `values.dat`, `champs.dat` and `clist.dat` together. Launch from a command prompt, Explorer or `Play.bat`:
+
+```powershell
+.\wof.exe
+# Alternatively, use assets and puzzles from another directory:
+.\wof.exe --game 'C:\games\Wheel_Of_Fortune'
+```
+
+Playing requires no DOSBox, Python, NASM or separately installed Visual C++ Redistributable. The resizable window preserves the CGA graphics, keyboard controls and PC-speaker sound. Press F1 to choose SPIN and F1 again to lock the rising/falling strength bar.
+
+Edit the CSV directly; no puzzle rebuild or compiled database is needed. Save changes before starting a new game. The Windows engine reads the CSV when preparing each round.
 
 ```csv
 PUZZLE,CATEGORY
@@ -43,24 +32,73 @@ HELLO WORLD,PHRASE
 "READY, SET, GO!",MY OWN CATEGORY
 ```
 
-Save edits to `PUZZLES.CSV` before starting a new game. There is no compiled puzzle database. The engine scans the CSV once and samples four distinct rows into memory; with fewer than four valid rows it reuses entries. Duplicate rows remain separate entries, and there is no persistent used-puzzle history.
+Puzzles must fit four rows of 13 tiles without splitting words. Categories permit up to 64 normalized printable ASCII characters; screen labels use at most 12, with aliases or ellipses for longer names. CLUE and parenthesized supplemental rows are ignored. Extra metadata columns are ignored. See [CSV Instructions.txt](CSV%20Instructions.txt) for the input rules.
 
-The board stays four rows of 13 tiles. Puzzles that cannot fit are skipped rather than split or truncated. Categories allow up to 64 normalized printable ASCII characters; screen labels use at most 12 characters, with aliases or ellipses for longer names. CLUE and parenthesized supplemental rows are ignored. See [CSV Instructions.txt](CSV%20Instructions.txt) for all CSV rules.
-
-To check puzzles and list exclusions:
+Optional validation lists rejected puzzles and category labels:
 
 ```powershell
-python .\upgrade\check_puzzles.py 'C:\games\Wheel_Of_Fortune\PUZZLES.CSV' --reports .\upgrade\build\csv-reports
+python .\upgrade\check_puzzles.py 'C:\games\Wheel_Of_Fortune\PUZZLES.CSV' --reports .\native\build\csv-reports
 ```
 
-`Check Puzzles.bat` and `Rebuild Puzzles.bat` are optional shortcuts when copied beside the game with `upgrade\check_puzzles.py`. They do not generate game data.
+## Shared puzzle history
 
-## Source and validation
+All players and installations on one Windows computer use **Common AppData\WoF\PUZZLES.HST**. This normally resolves to `C:\ProgramData\WoF\PUZZLES.HST` on Windows 7?11 and the All Users application-data folder on XP. Player names do not divide the history. The CSV is opened read-only and never receives seen flags.
 
-`upgrade/build_patch.py` unpacks the original EXEPACK executable, verifies patch sites, adds the NASM extension and MZ relocations, and writes a separate executable. `database.asm` contains CSV loading, normalization, board layout and category rendering. `bonus.inc` and `strength.inc` implement the gameplay changes; their hook files bridge the original game routines.
+A round randomly selects an unseen eligible CSV row and saves its normalized answer when that round is assigned. It does not reserve or mark the other three rounds in advance. Exiting during a round keeps that answer marked seen. A crash immediately after assignment can also leave that answer recorded before its screen appears.
 
-`test_patch.py` executes the assembled 16-bit code in Unicorn with DOS services mocked. The DOSBox runners exercise the exact built executable using test-only input/RAM harnesses, including 100,000 synthetic puzzles, bonus letters and the strength overlay. The game executable on disk is not modified by the harnesses. `sprite_dosbox_test.asm` provides a separate front-facing sprite inspection harness; it is not part of the default build.
+Identity uses the full uppercase answer with normalized whitespace, independently of category or row position. Duplicate answers are excluded together after one has been used; changing categories or sorting the CSV does not revive them. Editing the answer's spelling or punctuation creates a different identity. Duplicate unseen rows can increase that answer's selection probability until it is used; selection is weighted by eligible CSV rows.
 
-See [validation notes](docs/VALIDATION.md) for tested behavior and limits. These checks do not cover every original scoring, prize or gameplay path.
+New answers added to the CSV become eligible automatically. Once all playable answers in the current CSV have been seen, the game offers to start another cycle. Declining closes the game. Starting a cycle permits repeats and appends a cycle marker; previous records are retained. This shared reset applies to other running games too. Concurrent Windows games serialize selection and saving through an exclusive file handle.
 
-Original game binaries/assets, personal puzzle collections, third-party tool binaries, backups and generated builds are excluded from Git. Install tools separately and supply your own local game files.
+Back up `PUZZLES.HST` to preserve history. The file is separate from the puzzle collection and grows by 64 bytes per played round, plus 64 bytes per cycle: approximately 6.4 MB per 100,000 rounds. Invalid or unwritable history stops selection with an error instead of silently repeating answers. Close games before restoring a backup. Renaming the file while games are closed deliberately starts a fresh history.
+
+`--history 'C:\some\existing-folder\test.hst'` selects an isolated history file for testing; it overrides the system-wide default. `--no-history` is a diagnostic/reference mode. `--new-cycle` permits automatic rollover on exhaustion; ordinary interactive play asks first.
+
+## Build on Windows
+
+Install:
+
+1. **Python 3.10 or newer**, available as `python` on PATH.
+2. **Visual Studio 2022 Build Tools**, with **Desktop development with C++**, **MSVC x86/x64 build tools**, and a **Windows 10/11 SDK**. The x86 compiler must support inline assembly. A full Visual Studio IDE is optional.
+3. **NASM**, tested with **2.16.03**, on PATH or supplied through `-Nasm`.
+4. **Unicorn 2.1.4**, installed with the command below, for execution-core and assembly validation.
+
+The build host is a modern Windows development machine. These developer tools are not needed on a playing computer. DOSBox is not needed for the maintained Windows build or tests.
+
+Supply an untouched original EXEPACK `MENU.EXE`, the five original data files, and your CSV. By default the original executable is read from `GameRoot\backup-before-expanded-puzzles\menu.exe`; pass `-OriginalExe` for another location. An already patched executable cannot be used as the original. Keep originals backed up.
+
+```powershell
+python -m pip install -r .\upgrade\requirements-test.txt
+.\Build.ps1 -GameRoot 'C:\games\Wheel_Of_Fortune' -Nasm 'C:\tools\nasm.exe'
+```
+
+This rebuilds the patched game image from the original and assembly source, embeds it into the Windows host, audits the executable, then runs the native CPU, CSV, history and gameplay checks. The output is `native/build/wof.exe`. Add `-Install` to install the validated executable and Windows launcher beside the game data, preserving previous launcher/executable/documentation files in a timestamped backup. The CSV, graphics and shared history are preserved.
+
+For the existing local installation, NASM can also be found at `GameRoot\upgrade\nasm.exe`. Pass `-VcVars 'C:\path\VC\Auxiliary\Build\vcvars32.bat'` if Visual Studio discovery through `vswhere.exe` is unavailable.
+
+To rebuild only the Windows host from an already built local game image and its matching `.extension.lst` NASM listing:
+
+```powershell
+.\native\Build.ps1 -GameExe .\upgrade\build\MENU.EXE
+.\native\Test.ps1 -GameRoot 'C:\games\Wheel_Of_Fortune'
+```
+
+The sprite correction is a separate reproducible step using an untouched original asset:
+
+```powershell
+.\upgrade\Fix-CharacterPixel.ps1 -Source 'C:\backup\girl.dat' -Output 'C:\games\Wheel_Of_Fortune\girl.dat'
+```
+
+Keep the original asset; applying the patch twice intentionally fails its original-byte checks.
+
+## How this version was built
+
+Work began by unpacking and examining the original DOS executable. The first changes added direct CSV loading, bounded custom category labels, modern bonus letters, an F1 strength meter, a hidden puzzle during strength selection and the Vanna pixel correction. Those gameplay changes remain in readable NASM source under `upgrade/` and are rebuilt against verified original instruction sites.
+
+For Windows, the chosen approach keeps the patched game machine code instead of independently recreating every rule and animation. `native/` supplies a small real-mode execution core and the DOS/BIOS services this game uses. Win32 provides the window, keyboard, local file access, timing and speaker audio. The exact locally built game image is embedded into `wof.exe`; it does not launch DOSBox. A buffered Windows CSV parser replaces the slow interpreted scan, and the round-loading hook supplies shared unseen-answer selection.
+
+The maintained build uses the assembly as part of this Windows engine. Older DOSBox runners and assembly inspection tools remain as historical development references; continued DOSBox compatibility and shared history for DOSBox are outside the current scope.
+
+The compiler produces a **32-bit PE32 Windows executable** with a Windows 5.01 subsystem target, legacy Windows API imports, and no modern CRT dependency. The compatibility target is **XP SP3, 7, 8, 10 and 11**, including WOW64 on 64-bit Windows. Runtime checks have been performed on **Windows 11 Pro only**. XP, 7, 8 and 10 compatibility remains unverified; the executable audit alone cannot establish it.
+
+See [native design and build notes](docs/NATIVE_DESIGN.md) and [validation results and limits](docs/VALIDATION.md). The BIOS-style font uses Daniel Hepper's public-domain [font8x8](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h), retaining its attribution. Original game artwork remains locally supplied.
