@@ -13,9 +13,14 @@ extern "C" void *__cdecl memset(void *, int, unsigned int);
 // Uses Windows system DLLs; no separately installed VC++ redistributable is needed.
 extern "C" int _fltused = 0;
 static bool headless = false, hiddenWindow = false;
-static U32 paintCount;
+static U32 paintCount, presentCount;
 static HWND window;
 static U32 pixels[640 * 400];
+static U8 cgaColorSelect = 0x30;
+static HDC frameDC;
+static HBITMAP frameBitmap;
+static HGDIOBJ frameOriginal;
+static int frameWidth, frameHeight;
 static char gameRoot[MAX_PATH], capturePath[MAX_PATH], statePath[MAX_PATH], scriptPath[MAX_PATH],
     memoryPath[MAX_PATH];
 static HANDLE logHandle = INVALID_HANDLE_VALUE, files[256];
@@ -188,6 +193,8 @@ static void biosInterrupt(U8 number) {
         switch (ah) {
         case 0:
             mem[0x449] = (U8)al;
+            cgaColorSelect = 0x30;
+            mem[0x466] = cgaColorSelect;
             writem(0x44a, al == 4 || al == 5 ? 40 : 80, 2);
             cursorX = cursorY = 0;
             cursor();
@@ -231,8 +238,15 @@ static void biosInterrupt(U8 number) {
                               cursorY + (cursorX + n) / 40);
             }
             break;
-        case 0x0b:
+        case 0x0b: {
+            U32 bx = reg(BX, 2);
+            if (!(bx >> 8))
+                cgaColorSelect = (cgaColorSelect & 0xe0) | (bx & 0x1f);
+            else
+                cgaColorSelect = (cgaColorSelect & 0xdf) | ((bx & 1) << 5);
+            mem[0x466] = cgaColorSelect;
             break;
+        }
         case 0x0e:
             teletype((U8)al, (U8)reg(BX, 1));
             break;
@@ -994,7 +1008,10 @@ static U32 host_in(U16 port, int width) {
     return 0;
 }
 static void host_out(U16 port, U32 value, int width) {
-    if (port == 0x61)
+    if (port == 0x3d9) {
+        cgaColorSelect = (U8)value;
+        mem[0x466] = cgaColorSelect;
+    } else if (port == 0x61)
         speakerPort = value;
     else if (port >= 0x40 && port <= 0x42) {
         int channel = port - 0x40;
@@ -1055,7 +1072,20 @@ static void initAudio() {
     }
 }
 static void convertPixels() {
-    U32 palette[4] = {0, 0x00ffff, 0xff00ff, 0xffffff};
+    // CGA color-select bits: RGBI background, intensity (bit 4), palette (bit 5).
+    // Honor the game's BIOS/port requests instead of forcing cyan/magenta/white.
+    static const U32 rgbi[16] = {0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa,
+                                 0xaa5500, 0xaaaaaa, 0x555555, 0x5555ff, 0x55ff55, 0x55ffff,
+                                 0xff5555, 0xff55ff, 0xffff55, 0xffffff};
+    U32 intensity = (cgaColorSelect & 0x10) ? 8 : 0;
+    U32 select = (cgaColorSelect & 0x20) ? 1 : 0;
+    U32 palette[4] = {rgbi[cgaColorSelect & 15], rgbi[2 + select + intensity],
+                      rgbi[4 + select + intensity], rgbi[6 + select + intensity]};
+    if (mem[0x449] == 5) {
+        palette[1] = rgbi[3 + intensity];
+        palette[2] = rgbi[4 + intensity];
+        palette[3] = rgbi[7 + intensity];
+    }
     int mode = mem[0x449];
     if (mode == 4 || mode == 5) {
         for (int y = 0; y < 200; y++)
@@ -1069,6 +1099,36 @@ static void convertPixels() {
     } else
         zero(pixels, sizeof(pixels));
 }
+static void releaseFrame() {
+    if (frameDC) {
+        SelectObject(frameDC, frameOriginal);
+        DeleteObject(frameBitmap);
+        DeleteDC(frameDC);
+    }
+    frameDC = 0;
+    frameBitmap = 0;
+    frameWidth = frameHeight = 0;
+}
+static bool prepareFrame(HDC target, int width, int height) {
+    if (width <= 0 || height <= 0)
+        return false;
+    if (frameDC && frameWidth == width && frameHeight == height)
+        return true;
+    releaseFrame();
+    frameDC = CreateCompatibleDC(target);
+    if (!frameDC)
+        return false;
+    frameBitmap = CreateCompatibleBitmap(target, width, height);
+    if (!frameBitmap) {
+        DeleteDC(frameDC);
+        frameDC = 0;
+        return false;
+    }
+    frameOriginal = SelectObject(frameDC, frameBitmap);
+    frameWidth = width;
+    frameHeight = height;
+    return true;
+}
 static LRESULT CALLBACK windowProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
     switch (message) {
     case WM_CLOSE:
@@ -1076,6 +1136,7 @@ static LRESULT CALLBACK windowProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
         DestroyWindow(w);
         return 0;
     case WM_DESTROY:
+        releaseFrame();
         PostQuitMessage(0);
         return 0;
     case WM_ERASEBKGND:
@@ -1094,9 +1155,16 @@ static LRESULT CALLBACK windowProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
     case WM_PAINT: {
         paintCount++;
         PAINTSTRUCT paint;
-        HDC dc = BeginPaint(w, &paint);
+        HDC target = BeginPaint(w, &paint);
         RECT client;
         GetClientRect(w, &client);
+        if (!prepareFrame(target, client.right, client.bottom)) {
+            EndPaint(w, &paint);
+            return 0;
+        }
+        // Build the entire client image off-screen, including letterboxing and
+        // text. Expose one completed copy; never clear the visible window first.
+        HDC dc = frameDC;
         FillRect(dc, &client, (HBRUSH)GetStockObject(BLACK_BRUSH));
         convertPixels();
         BITMAPINFO info;
@@ -1132,6 +1200,8 @@ static LRESULT CALLBACK windowProc(HWND w, UINT message, WPARAM wp, LPARAM lp) {
             SelectObject(dc, old);
             DeleteObject(font);
         }
+        if (BitBlt(target, 0, 0, client.right, client.bottom, frameDC, 0, 0, SRCCOPY))
+            presentCount++;
         EndPaint(w, &paint);
         return 0;
     }
@@ -1355,9 +1425,10 @@ static void scenarioPoll() {
             scenarioCompleted = stopped = true;
         }
     }
-    if (scenario == 2 && meterSeen && !readm(0x40000 + GAME_METER_ACTIVE, 1) &&
-        (instruction_ip == 0x4d35 ||
-         instruction_ip == 0x4d48 && readm(linear(c.s[SS], reg(SP, 2)), 2) == 0x08d6)) {
+    // Capture at the original wheel routine's RET, before cash/lose-turn/
+    // bankrupt handling diverges. A keyboard checkpoint misses non-cash spins.
+    if (scenario == 2 && meterSeen && !readm(0x40000 + GAME_METER_ACTIVE, 1) && c.s[CS] == 0x1000 &&
+        c.ip == 0x0d76) {
         U16 summary[6] = {startFrame,
                           startSlot,
                           (U16)readm(ds + 0x68e, 2),
@@ -1415,6 +1486,29 @@ static void updateHost() {
         }
     }
 }
+static void captureWindowFrame() {
+    if (!statePath[0] || !frameDC)
+        return;
+    U32 bytes = frameWidth * frameHeight * 4;
+    U8 *image = (U8 *)HeapAlloc(GetProcessHeap(), 0, bytes + 8);
+    if (!image)
+        return;
+    *(U32 *)image = frameWidth;
+    *(U32 *)(image + 4) = frameHeight;
+    BITMAPINFO info;
+    zero(&info, sizeof(info));
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = frameWidth;
+    info.bmiHeader.biHeight = -frameHeight;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    SelectObject(frameDC, frameOriginal);
+    int rows = GetDIBits(frameDC, frameBitmap, 0, frameHeight, image + 8, &info, DIB_RGB_COLORS);
+    SelectObject(frameDC, frameBitmap);
+    if (rows == frameHeight)
+        artifact("window-rgb.bin", image, bytes + 8);
+    HeapFree(GetProcessHeap(), 0, image);
+}
 static void saveState() {
     char text[1024];
     U32 ds = 0x2ef30;
@@ -1424,12 +1518,17 @@ static void saveState() {
     wsprintfA(
         text,
         "exit=%u\r\nfault=%u\r\nmode=%u\r\nround=%u\r\nplayer=%u\r\nkeys=%u\r\nsteps=%u\r\npaint_"
-        "frames=%u\r\naudio=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%s\r\ncategory=%s\r\n",
+        "frames=%u\r\npresent_frames=%u\r\naudio=%u\r\npalette=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%"
+        "s\r\ncategory=%s\r\n",
         exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
-        keyHead, steps, paintCount, audio ? 1 : 0, c.s[CS], c.ip, board, category);
+        keyHead, steps, paintCount, presentCount, audio ? 1 : 0, cgaColorSelect, c.s[CS], c.ip,
+        board, category);
     saveFile(statePath, text, length(text));
     saveFile(capturePath, mem + 0xb8000, 16384);
     saveFile(memoryPath, mem, sizeof(mem));
+    convertPixels();
+    artifact("rgb.bin", pixels, sizeof(pixels));
+    captureWindowFrame();
 }
 static void cpuProbe(const char *input, const char *output) {
     U8 *source = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x400000);
@@ -1575,6 +1674,11 @@ extern "C" void WINAPI WinMainCRTStartup() {
     startTime = frameTime = lastUpdate = timeGetTime();
     while (!stopped) {
         for (int i = 0; i < 20000 && !stopped; i++) {
+            if (scenario == 2 && c.s[CS] == 0x1000 && c.ip == 0x0d76) {
+                scenarioPoll();
+                if (stopped)
+                    break;
+            }
             if (!interpretCsv && c.s[CS] == 0x4000 && c.ip == 0) {
                 nativeInitializeCsv();
             } else if (!noHistory && c.s[CS] == 0x4000 && c.ip == 3) {
@@ -1606,6 +1710,7 @@ extern "C" void WINAPI WinMainCRTStartup() {
             CloseHandle(files[i]);
     if (logHandle != INVALID_HANDLE_VALUE)
         CloseHandle(logHandle);
+    releaseFrame();
     timeEndPeriod(1);
     ExitProcess(exitCode);
 }

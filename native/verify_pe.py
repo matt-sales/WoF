@@ -12,7 +12,7 @@ APIS={
  'SHELL32.DLL':{'SHGetFolderPathA'},
  'ADVAPI32.DLL':{'ConvertStringSecurityDescriptorToSecurityDescriptorA'},
  'USER32.DLL':set('UpdateWindow BeginPaint EndPaint InvalidateRect GetClientRect AdjustWindowRect MessageBoxA FillRect LoadCursorA DestroyWindow CreateWindowExA RegisterClassA PostQuitMessage PeekMessageA DispatchMessageA TranslateMessage wsprintfA ShowWindow DefWindowProcA SendMessageA'.split()),
- 'GDI32.DLL':set('TextOutA CreateFontA DeleteObject GetStockObject SelectObject SetBkMode StretchDIBits SetStretchBltMode SetTextColor'.split()),
+ 'GDI32.DLL':set('GetDIBits CreateCompatibleDC CreateCompatibleBitmap DeleteDC BitBlt TextOutA CreateFontA DeleteObject GetStockObject SelectObject SetBkMode StretchDIBits SetStretchBltMode SetTextColor'.split()),
  'WINMM.DLL':set('waveOutOpen waveOutClose waveOutPrepareHeader waveOutUnprepareHeader waveOutWrite waveOutReset timeGetTime timeBeginPeriod timeEndPeriod'.split()),
 }
 

@@ -6,14 +6,46 @@ import shutil
 import struct
 import subprocess
 import sys
+import zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'upgrade'))
 import check_puzzles
 import run_strength_smoke
-import run_smoke as dos_screens
 
 SETUP=[0x3920,0x3b00,0x3d00,0x1454,0x1245,0x1f53,0x1454,0x1c0d]
 DS=0x2ef30
 DELAYS=(3,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,6,6,6,6,6,6,6,7,7,7,7,7,7,8,8,8,8,8,9,9,9,9,9,10,10,10,10,11,11,11,11,12,12,12,12,13,13,13,14,14,14)
+
+def write_rgb_png(path,data,width,height):
+    def chunk(tag,payload):
+        return struct.pack('>I',len(payload))+tag+payload+struct.pack('>I',zlib.crc32(tag+payload)&0xffffffff)
+    pixels=[value[0]&0xffffff for value in struct.iter_unpack('<I',data)]
+    assert len(pixels)==width*height
+    rows=bytearray()
+    for y in range(height):
+        rows.append(0)
+        for color in pixels[y*width:(y+1)*width]:rows.extend(color.to_bytes(3,'big'))
+    path.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',width,height,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
+    return set(pixels)
+
+def verify_video(folder,state,memory,window):
+    assert state['palette']=='16','Game did not request bright green/red/yellow palette'
+    data=(folder/'state.txt.rgb.bin').read_bytes()
+    assert len(data)==640*400*4
+    palette=(0,0x55ff55,0xff5555,0xffff55)
+    for y in range(200):
+        for x in range(320):
+            byte=memory[0xb8000+(y&1)*8192+(y//2)*80+x//4]
+            expected=struct.pack('<I',palette[(byte>>(6-(x&3)*2))&3])*2
+            offset=y*2*640*4+x*2*4
+            assert data[offset:offset+8]==data[offset+640*4:offset+640*4+8]==expected
+    assert write_rgb_png(folder/'WINDOWS-FRAME.png',data,640,400)==set(palette)
+    if window:
+        assert int(state['present_frames'])>100
+        assert state['present_frames']==state['paint_frames'],'A paint did not present a completed back buffer'
+        image=(folder/'state.txt.window-rgb.bin').read_bytes();width,height=struct.unpack_from('<2I',image)
+        assert width>0 and height>0
+        colors=write_rgb_png(folder/'WINDOWS-SURFACE.png',image[8:],width,height)
+        assert colors==set(palette),'Actual GDI output has missing or incorrect colors'
 
 def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     folder.mkdir(parents=True,exist_ok=True)
@@ -30,7 +62,7 @@ def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     assert not (folder/'ANSWERS.DAT').exists(),'Compiled database must not be used'
     memory=(folder/'memory.bin').read_bytes()
     assert struct.unpack_from('<72H',memory,DS+0x9c44)==DELAYS,'Native legacy math changed the wheel timing curve'
-    dos_screens.decode_screens(folder)
+    verify_video(folder,state,memory,window)
     return state,memory
 
 def run(exe,game,folder):
@@ -73,7 +105,6 @@ def run(exe,game,folder):
                 if expected_frame%2:expected_slot=(expected_slot-1)%24
             assert (end_frame,end_slot)==(expected_frame,expected_slot)
             assert int(state['paint_frames'])>0,'Windows GDI was not exercised'
-            dos_screens.decode_screens(out)
         print(f'PASS: native {name} scenario; {state["steps"]} instructions; paint frames {state["paint_frames"]}; audio opened {state["audio"]}',flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(job,jobs))
     print('PASS: native CSV round, 100,000-puzzle round, bonus, strength and Windows GDI scenarios.')

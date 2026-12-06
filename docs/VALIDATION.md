@@ -14,7 +14,9 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 - Two normal round-loading launches sharing a history file: exactly one claim per launched round, distinct answers, no future-round claims, unchanged CSV.
 - Original-game integration scenarios for the installed CSV, a 100,000-row CSV, free RSTLNE plus three consonants/one vowel, and deterministic F1 strength selection with the opaque puzzle cover.
 - Default-path startup created the Common AppData application directory and exited normally without claiming a puzzle.
-- A real Win32 hidden window drawing hundreds of GDI frames and opening the WinMM audio stream during the strength scenario. Captured CGA screens were inspected.
+- A real Win32 hidden window drawing hundreds of completed, double-buffered GDI frames and opening the WinMM audio stream during the strength scenario. Native RGB screenshots were inspected.
+- The game requested CGA color-select 10h. Every converted pixel matched its source CGA pixels with black/bright green/red/yellow; a readback of the actual GDI backing bitmap also contained exactly those four colors. The visible window is updated in one final copy after drawing, avoiding the previous black-clear flash.
+- The strength scenario captures at the original wheel routine's return, so its completion does not depend on whether the randomized starting slot leads to cash, lose-turn or bankrupt.
 - The original wheel's complete 72-entry floating-point-derived delay table matched the reference values.
 
 Run `native/Test.ps1 -GameRoot <local-game-directory>` to reproduce the native checks. Tests use copied assets and isolated history, leaving the playing collection/history untouched. Reports, captures and memory snapshots go under `native/build/validation/`. A report pass covers its scripted paths; it is not proof of every scoring/prize path, every complete game, subjective sound quality or prolonged gameplay. XP, 7, 8 and 10 have not been runtime-tested.
