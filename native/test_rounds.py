@@ -97,7 +97,7 @@ def run(exe,folder,game=None):
         script=actual/'input.txt';keys=SETUP+[0x3920,0x1c0d,0x2e43,0x2044,0x324d,0x1c0d,0x1e41,0x1c0d]
         script.write_text(''.join(f'{500+n*500} {key}\n' for n,key in enumerate(keys)))
         state=actual/'state.txt'
-        subprocess.run([str(exe),'--headless','--game',str(actual),'--history',str(shared),'--scenario','bonus','--timeout','90000','--script',str(script),'--state',str(state)],check=True,timeout=100)
+        subprocess.run([str(exe),'--headless','--game',str(actual),'--history',str(shared),'--scenario','bonus','--timeout','90000','--starter-seed','0','--script',str(script),'--state',str(state)],check=True,timeout=100)
         result=dict(line.split('=',1) for line in state.read_text().splitlines())
         assert result['fault']=='0' and result['bonus_phase']=='4' and result['decade']=="2000's",result
         assert ' '.join(result['board'].split())=='RSTLNE CDM A B'

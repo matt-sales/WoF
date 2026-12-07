@@ -46,7 +46,7 @@ History read/write errors and malformed records fail closed with a diagnostic. O
 
 `--headless`, `--hidden-window`, `--timeout`, `--script`, `--state`, `--memory` and `--capture` are diagnostics. `--scenario` enables test-only in-memory control flow to reach bounded round, bonus and strength checkpoints. These changes never alter the embedded image or game files on disk. Normal launches do not enable test timeouts or scenario changes.
 
-`--cpu-probe`, `--csv-probe`, `--history-probe` and `--bonus-clock-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).
+`--cpu-probe`, `--csv-probe`, `--history-probe`, `--bonus-clock-probe` and `--starter-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).
 
 ## Vanna animation timing
 
@@ -63,6 +63,14 @@ The actual round hook uses regular selection for original rounds 0-2 and bonus s
 The parser reports unseen counts across both pools as well as total regular rows. If regular eligibility is zero but unseen BR remains, the history transaction samples regular rows again without the seen filter, saving that repeated claim while retaining the current shared seen set and every reserved BR answer. A CSV containing only BR cannot supply regular rounds and reports an error without resetting history. A global cycle resets only when no playable answer in either pool is unseen. Normalized answers share identity across types and date/category edits.
 
 `native/test_rounds.py` checks BR preference, seen-BR fallback, no-BR/missing-type fallback, header normalization, regular repeats with BR reservations intact, automatic retained cycles, concurrent pool claims/rollover, randomized small pools, and a real normal-to-bonus launch with history enabled. The regular and bonus graphics scenarios also use mixed-type CSVs.
+
+## Randomized round starters
+
+The original regular-round prefix reads the round number at 00F7h and stores it as the active contestant at 00FAh, giving seats 0, 1 and 2 the three opening turns in fixed order. The Windows host now applies a Fisher-Yates permutation before that store. Round zero creates a fresh three-contestant order using native time, process ID and BIOS ticks; rounds one and two use its remaining entries. Every contestant starts one regular round, and all three have an equal chance to open the game. The ordinary clockwise turn progression continues from the selected contestant.
+
+Both new-player setup and the returning-champion branch join the same round prefix, so the champion receives no preference. Player names, seat colors, accounts, totals and human/computer roles stay indexed by their existing seats; only the active-player value changes. The bonus still belongs to the original game's winner. `embed_game.py` verifies the six original instruction bytes at the hook before building.
+
+`--starter-seed` is a deterministic diagnostic override; normal launches shuffle afresh. `--starter-probe` executes the original new/returning game branches and round-start instructions with only setup/graphics/compiler-allocation services stubbed. Its 3,090 cases cover both branches, all human-player counts, all six permutations, one opening per contestant, and unchanged identity/role data. Three scripted game launches verify that contestants 1, 2 and 3 can each take the first turn. Other scripted gameplay checks use a fixed seed to keep their inputs reproducible.
 
 ## Puzzle decade label
 

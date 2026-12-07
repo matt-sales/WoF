@@ -36,6 +36,36 @@ static int scenario = 0;
 static bool scenarioStarted = false, freeCaptured = false, meterSeen = false;
 static U32 meterTime;
 static U16 startFrame, startSlot;
+static U8 roundStarters[3] = {0, 1, 2};
+static bool fixedStarterSeed;
+static U32 starterSeed;
+static void applyRoundStarter() {
+    U32 round = readm(0x2ef30 + 0x4808, 2);
+    if (round >= 3)
+        return; // The bonus contestant is still the game's actual winner.
+    if (!round) {
+        U32 random = (fixedStarterSeed ? starterSeed
+                                       : timeGetTime() ^ GetCurrentProcessId() ^ readm(0x46c, 4)) ^
+                     0x574f4653u;
+        if (!random)
+            random = 0x574f4631u;
+        for (int i = 0; i < 3; i++)
+            roundStarters[i] = (U8)i;
+        for (int i = 2; i > 0; i--) {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            U32 chosen = random % (i + 1);
+            U8 player = roundStarters[i];
+            roundStarters[i] = roundStarters[chosen];
+            roundStarters[chosen] = player;
+        }
+    }
+    // The original MOV at 00FA stores AX as the active contestant. Keep names,
+    // colors, accounts and the human/computer index boundary in their own seats.
+    setreg(AX, roundStarters[round], 2);
+}
+
 static U8 meterTrace[256];
 static U32 meterCount;
 // Bonus presentation follows confirmed selector counts, not stale buffer bytes.
@@ -1641,6 +1671,11 @@ static void captureBonusUi(bool force) {
 }
 static void scenarioPoll() {
     U32 ds = 0x2ef30;
+    if (scenario == 5 && c.s[CS] == 0x1000 && c.ip == 0x0103 && readm(ds + 0x4808, 2) == 0) {
+        writeLog("Opening contestant scenario completed");
+        scenarioCompleted = stopped = true;
+        return;
+    }
     if (scenario == 3 && csvInitialized && keyHead >= 8 && instruction_ip == 0x4d35) {
         writeLog("Round scenario completed");
         scenarioCompleted = stopped = true;
@@ -1783,11 +1818,13 @@ static void saveState() {
         "exit=%u\r\nfault=%u\r\nmode=%u\r\nround=%u\r\nplayer=%u\r\nkeys=%u\r\nsteps=%u\r\npaint_"
         "frames=%u\r\npresent_frames=%u\r\naudio=%u\r\npalette=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%"
         "s\r\ncategory=%s\r\nbonus_phase=%u\r\nchoice_timeouts=%u\r\n"
-        "auto_consonants=%u\r\nauto_vowels=%u\r\nconsonant_ms=%u\r\nvowel_ms=%u\r\ndecade=%s\r\n",
+        "auto_consonants=%u\r\nauto_vowels=%u\r\nconsonant_ms=%u\r\nvowel_ms=%u\r\ndecade=%s\r\n"
+        "starters=%u,%u,%u\r\n",
         exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
         keyHead, steps, paintCount, presentCount, audio ? 1 : 0, cgaColorSelect, c.s[CS], c.ip,
         board, category, bonusUiPhase, bonusChoiceTimeouts, bonusAutoConsonants, bonusAutoVowels,
-        bonusConsonantMs, bonusVowelMs, decade);
+        bonusConsonantMs, bonusVowelMs, decade, roundStarters[0], roundStarters[1],
+        roundStarters[2]);
     saveFile(statePath, text, length(text));
     saveFile(capturePath, mem + 0xb8000, 16384);
     saveFile(memoryPath, mem, sizeof(mem));
@@ -1890,10 +1927,92 @@ static void bonusClockProbe(const char *input, const char *output) {
     saveFile(output, result, 8 + count * 40);
     ExitProcess(0);
 }
+static void starterProbe(const char *input, const char *output) {
+    U8 *source = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x80000);
+    U32 size = 0;
+    if (!source || !loadFile(input, source, 0x80000, &size) || size < 8 ||
+        *(U32 *)source != 0x49525453u)
+        ExitProcess(2); // STRI
+    U32 count = *(U32 *)(source + 4);
+    if (count > 32768 || size != 8 + count * 12)
+        ExitProcess(3);
+    U8 *result = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 8 + count * 24);
+    if (!result)
+        ExitProcess(4);
+    copy(result, "STRO", 4);
+    *(U32 *)(result + 4) = count;
+    loadGame();
+    fixedStarterSeed = true;
+    const U32 ds = 0x2ef30;
+    for (U32 n = 0; n < count; n++) {
+        U32 *f = (U32 *)(source + 8 + n * 12), *out = (U32 *)(result + 8 + n * 24);
+        if (f[1] > 1 || f[2] > 2)
+            ExitProcess(5);
+        zero(&c, sizeof(c));
+        c.s[CS] = 0x1000;
+        c.s[DS] = c.s[ES] = 0x2ef3;
+        c.s[SS] = 0x6000;
+        c.r[SP] = 0xff00;
+        c.ip = 0x0043;
+        c.flags = IFL | 2;
+        starterSeed = f[0];
+        writem(ds + 0x6a16, f[1], 2);
+        writem(ds + 0x4804, f[2], 2);
+        writem(ds + 0x4808, 2, 2);
+        U8 identities[45];
+        for (int i = 0; i < 45; i++)
+            identities[i] = (U8)(i + 20);
+        copy(mem + ds + 0x7cc4, identities, 33);
+        copy(mem + ds + 0x28b0, identities + 33, 12);
+        // Execute the actual new/returning game branches and common round
+        // prefix. Skip only setup/graphics services and the compiler alloca.
+        U32 setupCalls = 0, steps = 0;
+        while (c.ip != 0x00fa && steps++ < 256) {
+            if (c.ip == 0x976e) {
+                U16 target = (U16)pop(2);
+                setreg(SP, reg(SP, 2) - reg(AX, 2), 2);
+                c.ip = target;
+            } else if (c.ip == 0x1b11 || c.ip == 0x4e42 || c.ip == 0x4ec2 || c.ip == 0x0b77) {
+                if (c.ip == 0x1b11) {
+                    setupCalls++;
+                    setreg(AX, f[2], 2);
+                }
+                c.ip = (U16)pop(2);
+            } else
+                cpu_step();
+        }
+        if (c.ip != 0x00fa || faulted)
+            ExitProcess(6);
+        bool preserved = true;
+        for (U32 round = 0; round < 3; round++) {
+            writem(ds + 0x4808, round, 2);
+            c.ip = 0x00f7;
+            cpu_step(); // MOV AX,round, followed by the production hook.
+            Cpu before = c;
+            applyRoundStarter();
+            for (int r = 1; r < 8; r++)
+                preserved &= c.r[r] == before.r[r];
+            preserved &= c.flags == before.flags && c.ip == before.ip;
+            cpu_step(); // The original MOV [active player],AX.
+            out[0] |= readm(ds + 0x7ce6, 2) << (round * 8);
+        }
+        for (int i = 0; i < 33; i++)
+            preserved &= mem[ds + 0x7cc4 + i] == identities[i];
+        for (int i = 0; i < 12; i++)
+            preserved &= mem[ds + 0x28b0 + i] == identities[33 + i];
+        out[1] = setupCalls;
+        out[2] = readm(ds + 0x4804, 2);
+        out[3] = readm(ds + 0x6a16, 2);
+        out[4] = preserved ? 1 : 0;
+        out[5] = faulted ? 1 : 0;
+    }
+    saveFile(output, result, 8 + count * 24);
+    ExitProcess(0);
+}
 extern "C" void WINAPI WinMainCRTStartup() {
     char arg[MAX_PATH], value[MAX_PATH], probePath[MAX_PATH], csvProbe[MAX_PATH],
-        historyProbe[MAX_PATH], clockProbe[MAX_PATH];
-    probePath[0] = csvProbe[0] = historyProbe[0] = clockProbe[0] = 0;
+        historyProbe[MAX_PATH], clockProbe[MAX_PATH], starterProbePath[MAX_PATH];
+    probePath[0] = csvProbe[0] = historyProbe[0] = clockProbe[0] = starterProbePath[0] = 0;
     int probeRoundKind = CSV_ANY;
     char *p = GetCommandLineA();
     p = argument(p, arg);
@@ -1916,6 +2035,7 @@ extern "C" void WINAPI WinMainCRTStartup() {
                        : lstrcmpA(value, "strength") == 0      ? 2
                        : lstrcmpA(value, "round") == 0         ? 3
                        : lstrcmpA(value, "bonus-timeout") == 0 ? 4
+                       : lstrcmpA(value, "starter") == 0       ? 5
                                                                : 0;
             testMode = true;
         } else if (lstrcmpA(arg, "--interpret-csv") == 0)
@@ -1933,6 +2053,13 @@ extern "C" void WINAPI WinMainCRTStartup() {
             probeRoundKind = lstrcmpA(value, "bonus") == 0     ? CSV_BONUS
                              : lstrcmpA(value, "regular") == 0 ? CSV_REGULAR
                                                                : CSV_ANY;
+        } else if (lstrcmpA(arg, "--starter-seed") == 0) {
+            p = argument(p, value);
+            starterSeed = decimal(value);
+            fixedStarterSeed = true;
+        } else if (lstrcmpA(arg, "--starter-probe") == 0) {
+            p = argument(p, starterProbePath);
+            headless = true;
         } else if (lstrcmpA(arg, "--bonus-clock-probe") == 0) {
             p = argument(p, clockProbe);
             headless = true;
@@ -1965,6 +2092,8 @@ extern "C" void WINAPI WinMainCRTStartup() {
             testMode = true;
         }
     }
+    if (starterProbePath[0])
+        starterProbe(starterProbePath, statePath);
     if (clockProbe[0])
         bonusClockProbe(clockProbe, statePath);
     if (csvProbe[0]) {
@@ -2005,6 +2134,13 @@ extern "C" void WINAPI WinMainCRTStartup() {
     startTime = frameTime = lastUpdate = timeGetTime();
     while (!stopped) {
         for (int i = 0; i < 20000 && !stopped; i++) {
+            if (c.s[CS] == 0x1000 && c.ip == 0x00fa)
+                applyRoundStarter();
+            if (scenario == 5 && c.s[CS] == 0x1000 && c.ip == 0x0103) {
+                scenarioPoll();
+                if (stopped)
+                    break;
+            }
             if (c.s[CS] == 0x4000 && c.ip == 6) {
                 // Present the given letters from the start of their reveal,
                 // independently of the temporary availability table it uses.

@@ -13,6 +13,9 @@ if data[:2]!=b'MZ' or len(data)<28:
 header=struct.unpack_from('<H',data,8)[0]*16
 if header>len(data) or len(data)<0x30000:
     p.error('expected the CSV/bonus/strength build, not the original EXEPACK file')
+if data[header+0xf7:header+0xfd]!=bytes.fromhex('a10848a3e67c'):
+    p.error('unsupported round-start instruction site at 00F7h')
+
 a.output.parent.mkdir(parents=True,exist_ok=True)
 listing=a.executable.with_suffix('.extension.lst').read_text()
 symbols={}

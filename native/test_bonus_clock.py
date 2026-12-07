@@ -71,7 +71,7 @@ def live(exe,game,folder):
         keys=SETUP+[{'C':0x2e43,'D':0x2044}[letter] for letter in prefix]
         script=out/'input.txt';script.write_text(''.join(f'{500+n*500} {key}\n' for n,key in enumerate(keys)))
         state=out/'state.txt'
-        command=[str(exe),'--headless','--no-history','--scenario','bonus-timeout','--game',str(out),'--timeout','110000','--script',str(script),'--state',str(state),'--memory',str(out/'memory.bin')]
+        command=[str(exe),'--headless','--no-history','--scenario','bonus-timeout','--game',str(out),'--timeout','110000','--starter-seed','0','--script',str(script),'--state',str(state),'--memory',str(out/'memory.bin')]
         subprocess.run(command,check=True,timeout=120)
         result=dict(line.split('=',1) for line in state.read_text().splitlines())
         assert result['fault']=='0' and result['bonus_phase']=='4',result
