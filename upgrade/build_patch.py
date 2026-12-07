@@ -24,6 +24,8 @@ VANNA_WAITS = (
     (0x27ef, 8, 'return right'),
     (0x281e, 8, 'right home pose'),
 )
+WHEEL_CLOCK_CALLS = (0x0c51, 0x0ccd, 0x0d18, 0x0d21)
+WHEEL_CLOCK = 0x0ed8
 STRENGTH_ORIGINAL = 'b8020050b8be2850ff366a28e8688e83c406b8200050b8987c50ff366a28e8568e83c406e88535a302482bc050b80200995250ff'
 
 
@@ -102,6 +104,10 @@ def build(original_path, output_path, assembler):
     subprocess.run([str(assembler), '-f', 'bin', '-o', str(solve_path),
                     str(source_dir / 'solve_hook.asm')], check=True)
     solve_bridge = solve_path.read_bytes()
+    wheel_path = output_path.with_suffix('.wheel.bin')
+    subprocess.run([str(assembler), '-f', 'bin', '-o', str(wheel_path),
+                    str(source_dir / 'wheel_clock.asm')], check=True)
+    wheel_clock = wheel_path.read_bytes()
     image, relocations, (ip, cs, _, _, sp, ss) = unpack(original_path.read_bytes())
     if len(image) != 137120 or len(relocations) != 17:
         raise ValueError('Unsupported MENU.EXE layout')
@@ -148,6 +154,13 @@ def build(original_path, output_path, assembler):
     patch(image, 0x06d2, '83 7E EE 00 74 8A',
           b'\xe8' + struct.pack('<h', 0x0e9a - 0x06d5)
           + b'\x72' + struct.pack('<b', 0x0662 - 0x06d7) + b'\x90')
+    # Speed only the wheel's elapsed-time coordinate by 5/4. Its four reads
+    # must agree, including Vanna's pose animation within the spin routine.
+    patch(image, WHEEL_CLOCK,
+          'ffb75801b8186a50e8b88e83c404c606256a00c6067a7b20', wheel_clock)
+    for address in WHEEL_CLOCK_CALLS:
+        patch(image, address, (b'\xe8' + struct.pack('<h', 0x4d1c-address-3)).hex(),
+              b'\xe8' + struct.pack('<h', WHEEL_CLOCK-address-3))
     # Modern bonus: free RSTLNE before picking three new consonants and one
     # new vowel. E is rejected by the original five-vowel discriminator.
     patch(image, 0x21bd, 'E8 36 20', b'\xe8'+struct.pack('<h',0x0e84-0x21c0))

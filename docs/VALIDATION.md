@@ -8,6 +8,7 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 - 1,038 deterministic instruction comparisons against Unicorn, checking registers, defined flags and memory.
 - Ten real solve-entry scenarios verify called-letter rejection without cursor advancement, normal/bonus behavior, repeated missing letters, case conversion, editing, early Enter and timeout.
 - Twelve Vanna machine-code scenarios verify exactly half the walk/turn/return ticks with identical frames, glyph calls and final positions in both directions. A local comparison with the previous patched engine found exactly ten changed wait bytes; every other engine byte was identical.
+- Eleven assembled wheel-clock boundary cases verify the 5/4 local rate and preserved registers/flags. Ninety-eight complete wheel paths compare accelerated versus original clock calls across phases 0 through 48, both side layouts and all round-value tables, checking identical wheel frames, final slots and awards at 82.5% to 84.3% of the previous elapsed ticks. The Windows strength scenario runs the same rebuilt engine through spin completion.
 - Nine DOS heap fixtures cover allocation, free/reuse, grow/shrink, invalid blocks, double-free and out-of-memory behavior.
 - 17 CSV fixtures against the reference parser, including the installed collection, quoting/BOM/multiline fields, invalid input, categories and the 100,000-row boundary.
 - Shared history persistence, normalized-answer identity across edits/reordering/category changes, duplicate suppression, exhaustion and retained cycles.

@@ -50,9 +50,17 @@ History read/write errors and malformed records fail closed with a diagnostic. O
 
 ## Vanna animation timing
 
-The original right-facing tile routine at 248Dh and left-facing routine at 262Bh walk to a column, pose, reveal its letter and finish the turn. Routine 274Dh returns to the nearest end. Each uses the elapsed-tick helpers at 4D15h/4D1Ch. The Windows engine build halves ten local compare thresholds: walking and home poses 8?4 ticks, right turn pose 16?8, left turn pose 32?16, and each completed tile turn 64?32. The final turn threshold includes its preceding pose wait. No positions or animation frames are skipped, and the global timer, wheel delay curve, music and other waits are unchanged.
+The original right-facing tile routine at 248Dh and left-facing routine at 262Bh walk to a column, pose, reveal its letter and finish the turn. Routine 274Dh returns to the nearest end. Each uses the elapsed-tick helpers at 4D15h/4D1Ch. The Windows engine build halves ten local compare thresholds: walking and home poses 8?4 ticks, right turn pose 16?8, left turn pose 32?16, and each completed tile turn 64?32. The final turn threshold includes its preceding pose wait. No positions or animation frames are skipped, and the global timer, wheel delay curve, music and other waits are unchanged. The wheel now has its own speed adjustment described below.
 
 `upgrade/build_patch.py` verifies every original compare/branch sequence before applying these changes. `upgrade/test_vanna.py` executes the built movement control flow with a deterministic clock, restoring only those ten thresholds in a second copy for comparison. Twelve cases cover both directions, top/bottom rows, near/far tiles and both return paths; the faster version uses exactly half the ticks with identical sprite/glyph calls, staging pixels, final positions and balanced stacks.
+
+## Wheel animation speed
+
+`upgrade/wheel_clock.asm` gives only the spinning wheel a 5/4 elapsed-time rate: a 25% animation-clock speed increase. Integer tick rounding makes the measured deterministic wheel paths take 82.5% to 84.3% of their previous duration. The four elapsed-clock reads at 0C51h, 0CCDh, 0D18h and 0D21h call the same small adapter at 0ED8h, in the retired category decoder immediately before live code at 0EF0h. It preserves BX, DX and flags, reads the original elapsed clock, and returns floor(ticks * 5 / 4). Build-time byte assertions protect all replacement sites; no relocation is needed.
+
+The original 72-entry deceleration table, strength-to-phase calculation, computer RNG, frame/slot progression and final award lookup remain unchanged. The wheel's accompanying Vanna pose scheduling uses the same adjusted time coordinate. Puzzle/bonus deadlines, the strength bar, shared interrupt clock, music and Vanna's separate walking/reveal routines keep their existing timing.
+
+`upgrade/test_wheel.py` executes the assembled adapter and compares the complete wheel routine with its four original clock calls restored in a second copy. It checks clock arithmetic and register/flag preservation, then compares both wheel-side layouts across starting phases 0 through 48 and all four round-value tables. Graphics/audio helpers are stubbed; stepping, slowdown and award selection execute as game instructions. The existing Windows strength scenario also runs the rebuilt image through actual painting and spin completion.
 
 ## Bonus letter presentation
 
