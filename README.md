@@ -9,7 +9,7 @@ The original game executable and graphics are required for a local build and are
 - Show the puzzle's decade in the top-right corner when its optional DATE field can be parsed; leave it blank otherwise.
 - Share seen-answer history across players and Windows accounts on the same computer.
 - Reserve BR puzzles for bonus rounds, fall back to regular puzzles when needed, and automatically start another history cycle after all answers have been used.
-- Give RSTLNE in the bonus round, followed by three other consonants and one other vowel. Large panels show the given letters on the left and your choices on the right; used letters disappear from the alphabet. Choose consonants within 30 seconds and the vowel within 10 seconds; at the deadline the game keeps your choices and randomly fills any empty slots.
+- Give RSTLNE in the bonus round, followed by three other consonants and one other vowel. From the start of Vanna's free-letter reveal, large panels show the given letters on the left and your choices on the right; used letters disappear from the alphabet. Choose consonants within 30 seconds and the vowel within 10 seconds; at the deadline the game keeps your choices and randomly fills any empty slots.
 - Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins. The wheel animation runs about 25% faster for human and computer spins.
 - Ignore letters already called in the current puzzle during solve entry, while allowing repeated missing letters and normal editing.
 - Run Vanna's walking, letter turns and return walk at twice the original speed.

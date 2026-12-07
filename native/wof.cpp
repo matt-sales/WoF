@@ -39,7 +39,9 @@ static U16 startFrame, startSlot;
 static U8 meterTrace[256];
 static U32 meterCount;
 // Bonus presentation follows confirmed selector counts, not stale buffer bytes.
+static const U8 BONUS_FREE_REVEAL = 5;
 static U8 bonusUiPhase, bonusConsonantCount, bonusVowelValid;
+static bool freeUiMidCaptured;
 static U32 bonusUiCaptureIndex = 0xffffffffu;
 static U8 bonusUiTrace[512];
 static U32 bonusUiTraceSize;
@@ -61,7 +63,7 @@ static void resetBonusChoiceTiming() {
     bonusAutoConsonants = bonusAutoVowels = bonusConsonantMs = bonusVowelMs = 0;
 }
 static void pollBonusChoice(U32 now);
-static void captureBonusUi();
+static void captureBonusUi(bool force = false);
 static void scenarioPoll();
 static U32 steps = 0, exitCode = 0, dta = 0;
 static U16 cursorX, cursorY;
@@ -1228,7 +1230,7 @@ static void renderBonusUi(const U32 palette[4]) {
     for (int i = 0; i < 26; i++)
         if (bonusLetterUsed((U8)('A' + i)))
             pixelRect(2 + i * 16, 208, 16, 16, palette[0]);
-    if (bonusUiPhase > 3)
+    if (bonusUiPhase == 4)
         return; // Preserve original timed answer entry and countdown.
     pixelRect(0, 236, 640, 164, palette[0]);
     for (int x = 16; x <= 336; x += 320) {
@@ -1253,17 +1255,21 @@ static void renderBonusUi(const U32 palette[4]) {
         char text[2] = {(char)(chosen && letter >= 'A' && letter <= 'Z' ? letter : '_'), 0};
         pixelText(text, i < 3 ? 356 + i * 48 : 560, 282, 3, palette[chosen ? 1 : 2]);
     }
-    const char *prompt = bonusUiPhase == 1   ? "CHOOSE 3 CONSONANTS, THEN ENTER"
-                         : bonusUiPhase == 2 ? "CHOOSE 1 VOWEL, THEN ENTER"
-                                             : "REVEALING YOUR LETTERS";
+    const char *prompt = bonusUiPhase == BONUS_FREE_REVEAL ? "REVEALING GIVEN LETTERS"
+                         : bonusUiPhase == 1               ? "CHOOSE 3 CONSONANTS, THEN ENTER"
+                         : bonusUiPhase == 2               ? "CHOOSE 1 VOWEL, THEN ENTER"
+                                                           : "REVEALING YOUR LETTERS";
     pixelText(prompt, (640 - length(prompt) * 16) / 2, 360, 2, palette[3]);
-    if (bonusUiPhase < 3) {
+    if (bonusUiPhase == 1 || bonusUiPhase == 2) {
         char timer[64];
         U32 seconds = bonusSecondsLeft(timeGetTime());
         wsprintfA(timer, "%02u", seconds);
         pixelText(timer, 580, 248, 2, palette[seconds <= 5 ? 2 : 3]);
         wsprintfA(timer, "%u SECONDS LEFT - BACKSPACE TO CHANGE", seconds);
         pixelText(timer, (640 - length(timer) * 8) / 2, 390, 1, palette[1]);
+    } else if (bonusUiPhase == BONUS_FREE_REVEAL) {
+        const char *message = "RSTLNE GIVEN - CHOOSE YOUR LETTERS NEXT";
+        pixelText(message, (640 - length(message) * 8) / 2, 390, 1, palette[1]);
     } else if (bonusChoiceTimeouts) {
         const char *message = "TIME LIMIT REACHED - CHOICES CONFIRMED";
         pixelText(message, (640 - length(message) * 8) / 2, 390, 1, palette[1]);
@@ -1609,21 +1615,29 @@ static void artifact(const char *name, const void *data, U32 size) {
     wsprintfA(path, "%s.%s", statePath, name);
     saveFile(path, data, size);
 }
-static void captureBonusUi() {
-    if (scenario != 1 || bonusUiCaptureIndex == scriptIndex ||
+static void captureBonusUi(bool force) {
+    U32 event = (bonusUiPhase << 16) | scriptIndex;
+    if (scenario != 1 || !force && bonusUiCaptureIndex == event ||
         bonusUiTraceSize + 8 > sizeof(bonusUiTrace))
         return;
-    bonusUiCaptureIndex = scriptIndex;
-    U8 entry[8] = {bonusUiPhase,          bonusConsonantCount,   bonusVowelValid,
-                   mem[0x2ef30 + 0x7b72], mem[0x2ef30 + 0x7b73], mem[0x2ef30 + 0x7b74],
-                   mem[0x2ef30 + 0x9c42], (U8)scriptIndex};
+    bonusUiCaptureIndex = event;
+    U32 index = bonusUiTraceSize / 8;
+    U8 entry[8] = {
+        bonusUiPhase,          bonusConsonantCount,   bonusVowelValid,       mem[0x2ef30 + 0x7b72],
+        mem[0x2ef30 + 0x7b73], mem[0x2ef30 + 0x7b74], mem[0x2ef30 + 0x9c42], (U8)index};
     copy(bonusUiTrace + bonusUiTraceSize, entry, 8);
     bonusUiTraceSize += 8;
     artifact("bonus-ui-trace.bin", bonusUiTrace, bonusUiTraceSize);
     convertPixels();
     char name[48];
-    wsprintfA(name, "bonus-ui-%02u.bin", scriptIndex);
+    wsprintfA(name, "bonus-ui-%02u.bin", index);
     artifact(name, pixels, sizeof(pixels));
+    wsprintfA(name, "bonus-ui-%02u.flags.bin", index);
+    artifact(name, mem + 0x2ef30 + 0x7bba, 52);
+    if (bonusUiPhase == BONUS_FREE_REVEAL) {
+        U32 timing[2] = {bonusChoiceClockStarted ? 1u : 0u, bonusSecondsLeft(timeGetTime())};
+        artifact("bonus-free-clock.bin", timing, sizeof(timing));
+    }
 }
 static void scenarioPoll() {
     U32 ds = 0x2ef30;
@@ -1706,6 +1720,16 @@ static void updateHost() {
             meterTrace[meterCount++] = level;
         if (level == 24)
             artifact("meter.bin", mem + 0xb8000, 16384);
+    }
+    if (scenario == 1 && bonusUiPhase == BONUS_FREE_REVEAL && !freeUiMidCaptured) {
+        // Capture a real frame during the walk, after the first free tile turns.
+        for (int i = 0; i < 52; i++)
+            if (mem[0x2ef30 + 0x7bba + i] == 'S' && mem[0x2ef30 + 0x7b7a + i] >= 'A' &&
+                mem[0x2ef30 + 0x7b7a + i] <= 'Z') {
+                captureBonusUi(true);
+                freeUiMidCaptured = true;
+                break;
+            }
     }
     if (now - frameTime >= 16) {
         frameTime = now;
@@ -1981,7 +2005,15 @@ extern "C" void WINAPI WinMainCRTStartup() {
     startTime = frameTime = lastUpdate = timeGetTime();
     while (!stopped) {
         for (int i = 0; i < 20000 && !stopped; i++) {
-            if (c.s[CS] == 0x4000 && c.ip == 9) {
+            if (c.s[CS] == 0x4000 && c.ip == 6) {
+                // Present the given letters from the start of their reveal,
+                // independently of the temporary availability table it uses.
+                bonusUiPhase = BONUS_FREE_REVEAL;
+                bonusConsonantCount = bonusVowelValid = 0;
+                resetBonusChoiceTiming();
+                freeUiMidCaptured = false;
+                captureBonusUi(true);
+            } else if (c.s[CS] == 0x4000 && c.ip == 9) {
                 bonusUiPhase = 1;
                 bonusConsonantCount = bonusVowelValid = 0;
                 resetBonusChoiceTiming();

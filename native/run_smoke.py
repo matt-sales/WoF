@@ -79,6 +79,14 @@ def verify_bonus_ui(folder):
     assert len(fonts)==128
     trace=list(struct.iter_unpack('8B',(folder/'state.txt.bonus-ui-trace.bin').read_bytes()))
     assert trace and any(row[0]==1 and row[1]==0 for row in trace)
+    free=[row for row in trace if row[0]==5]
+    assert trace[0][0]==5 and len(free)>=2,'Missing free-reveal UI frames'
+    assert all(row[1:3]==(0,0) for row in free)
+    flags=[(folder/f'state.txt.bonus-ui-{row[7]:02}.flags.bin').read_bytes() for row in free]
+    board=check_puzzles.board_for('RSTLNE CDM A B').encode()
+    turned=[sum(flag==ord('S') for ch,flag in zip(board,image) if ch in b'RSTLNE') for image in flags]
+    assert turned[0]==0 and 0<turned[1]<6,'Free UI not captured before/during tile turning'
+    assert struct.unpack('<2I',(folder/'state.txt.bonus-free-clock.bin').read_bytes())==(0,0),'Selection timer started during free reveal'
     consonant_counts=[row[1] for row in trace if row[0]==1]
     assert any(a>b for a,b in zip(consonant_counts,consonant_counts[1:])),'Backspace did not remove a consonant'
     vowel_counts=[row[2] for row in trace if row[0]==2]
@@ -98,6 +106,11 @@ def verify_bonus_ui(folder):
     for phase,count,valid,c,d,m,vowel,index in trace:
         data=(folder/f'state.txt.bonus-ui-{index:02}.bin').read_bytes()
         for n,ch in enumerate(b'RSTLNE'):glyph(data,ch,36+n*44,282,0xffff55)
+        if phase==5:
+            prompt='REVEALING GIVEN LETTERS'
+            for n,ch in enumerate(prompt):glyph(data,ord(ch),(640-len(prompt)*16)//2+n*16,360,0xffff55,2)
+            for y in range(248,264):
+                for x in range(580,612):assert struct.unpack_from('<I',data,(y*640+x)*4)[0]==0,'Premature selection countdown'
         chosen=[c,d,m]
         for n in range(4):
             accepted=n<count if n<3 else valid
@@ -112,10 +125,10 @@ def verify_bonus_ui(folder):
             assert (not any(cell))==(letter in used),(index,chr(letter),'alphabet availability')
     first=next(row for row in trace if row[0]==1 and row[1]==0)
     chosen=next(row for row in reversed(trace) if row[0]==2 and row[1]==3 and row[2]==1)
-    for name,row in [('BONUS-GIVEN',first),('BONUS-CHOSEN',chosen)]:
+    for name,row in [('BONUS-FREE-START',free[0]),('BONUS-FREE-TURN',free[1]),('BONUS-GIVEN',first),('BONUS-CHOSEN',chosen)]:
         data=(folder/f'state.txt.bonus-ui-{row[7]:02}.bin').read_bytes()
         write_rgb_png(folder/(name+'.png'),data,640,400)
-    print(f'PASS: {len(trace)} live bonus UI states: given/chosen large letters, alphabet gaps, 30/10s countdowns, rejection and Backspace.',flush=True)
+    print(f'PASS: {len(trace)} live bonus UI states: free reveal panels before/during letter turns, given/chosen large letters, alphabet gaps, 30/10s countdowns, rejection and Backspace.',flush=True)
 
 def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     folder.mkdir(parents=True,exist_ok=True)

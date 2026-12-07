@@ -28,6 +28,7 @@ def probe(exe,folder):
     for seed in range(1,1001):add(1,b'',elapsed=30000,seed=seed)
     for seed in range(1,257):add(2,b'CDM',elapsed=10000,seed=seed)
     add(0,b'CDM',elapsed=100000)
+    add(5,b'',elapsed=100000)
     source=folder/'clock-input.bin';output=folder/'clock-output.bin'
     source.write_bytes(b'BCCK'+struct.pack('<I',len(fixtures))+b''.join(struct.pack('<7I',*row) for row in fixtures))
     subprocess.run([str(exe),'--bonus-clock-probe',str(source),'--state',str(output)],check=True,timeout=15)
@@ -38,8 +39,8 @@ def probe(exe,folder):
         ip,local,actual,ncons,nvowel,mask,seconds,queued,auto_cons,auto_vowel=out
         before=letters.to_bytes(4,'little');chosen=actual.to_bytes(4,'little')
         limit=30000 if phase==1 else 10000;elapsed=(now-start)&0xffffffff
-        if not phase:
-            assert ip==0x1234 and actual==letters and mask==0 and queued==2
+        if phase not in (1,2):
+            assert ip==0x1234 and actual==letters and mask==0 and queued==2 and seconds==0
             continue
         if elapsed<limit:
             assert ip==(0x422c if phase==1 else 0x4136)
