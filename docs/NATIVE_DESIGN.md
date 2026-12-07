@@ -54,6 +54,14 @@ The original right-facing tile routine at 248Dh and left-facing routine at 262Bh
 
 `upgrade/build_patch.py` verifies every original compare/branch sequence before applying these changes. `upgrade/test_vanna.py` executes the built movement control flow with a deterministic clock, restoring only those ten thresholds in a second copy for comparison. Twelve cases cover both directions, top/bottom rows, near/far tiles and both return paths; the faster version uses exactly half the ticks with identical sprite/glyph calls, staging pixels, final positions and balanced stacks.
 
+## Puzzle decade label
+
+The native parser recognizes an optional case-insensitive DATE header. It accepts numeric month/day/year (two- or four-digit year), ISO year-month-day, year/month/day, and four-digit years; month/day/year also permits hyphens. Spaces around separators and a trailing compendium asterisk are tolerated. Calendar validation includes leap years. Two-digit years use the fixed 1970-2069 window. Missing, malformed, oversized or non-ASCII date values, and ambiguous duplicate DATE headers, produce no label without changing puzzle acceptance.
+
+The parsed year occupies bytes 80-81 of the existing 84-byte reservoir record, in its reserved tail. The category still terminates at byte 64. The unchanged assembled board-copy routine carries that tail into the private 32-byte category area, putting the year at DS:7CB4h. Thus both initial sampling and the shared-history claim carry each date with the selected row; an undated round copies zero over the preceding year. New-game setup clears the current year. Dates do not participate in normalized-answer identity, history storage or eligibility.
+
+The renderer formats 1900s decades with two digits (`80's`, `90's`) and other centuries with four (`2000's`, `2010's`). It draws right-aligned yellow bitmap text at y=4, with an eight-pixel right margin and a bounded black backing area, in the existing double-buffered frame. No placeholder appears for missing dates. Native CSV fixtures cover date parsing and sampling; history fixtures check date-to-answer association and unchanged seen-answer identity. Gameplay captures verify the exact decade glyphs and bounds for 80's, 90's, 2000's and 2010's, plus no label for invalid/missing dates.
+
 ## Wheel animation speed
 
 `upgrade/wheel_clock.asm` gives only the spinning wheel a 5/4 elapsed-time rate: a 25% animation-clock speed increase. Integer tick rounding makes the measured deterministic wheel paths take 82.5% to 84.3% of their previous duration. The four elapsed-clock reads at 0C51h, 0CCDh, 0D18h and 0D21h call the same small adapter at 0ED8h, in the retired category decoder immediately before live code at 0EF0h. It preserves BX, DX and flags, reads the original elapsed clock, and returns floor(ticks * 5 / 4). Build-time byte assertions protect all replacement sites; no relocation is needed.

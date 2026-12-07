@@ -40,6 +40,8 @@ def verify_video(folder,state,memory,window):
             offset=y*2*640*4+x*2*4
             if int(state.get('bonus_phase','0')) and 104<=y<112 and x>=1 and x<209:
                 continue
+            if state.get('decade') and y<12 and 628-len(state['decade'])*16<=x*2<636:
+                continue
             assert data[offset:offset+8]==data[offset+640*4:offset+640*4+8]==expected
     assert write_rgb_png(folder/'WINDOWS-FRAME.png',data,640,400)==set(palette)
     if window:
@@ -49,6 +51,24 @@ def verify_video(folder,state,memory,window):
         assert width>0 and height>0
         colors=write_rgb_png(folder/'WINDOWS-SURFACE.png',image[8:],width,height)
         assert colors==set(palette),'Actual GDI output has missing or incorrect colors'
+
+def verify_decade(folder,state,memory):
+    year=struct.unpack_from('<H',memory,DS+0x7cb4)[0]
+    expected=(f"{year//10*10%100:02}'s" if 1900<=year<2000 else f"{year//10*10}'s") if year else ''
+    assert state['decade']==expected,(year,state['decade'],expected)
+    if not expected:return # Full source-pixel comparison already verifies no overlay.
+    font_source=(Path(__file__).parent/'font8x8_basic.h').read_text()
+    fonts=[[int(value,16) for value in re.findall(r'0x[0-9a-fA-F]{2}',row)] for row in re.findall(r'\{([^{}]+)\}',font_source)]
+    fonts=[row for row in fonts if len(row)==8];assert len(fonts)==128
+    data=(folder/'state.txt.rgb.bin').read_bytes();left=632-len(expected)*16
+    for y in range(24):
+        for x in range(left-4,636):
+            actual=struct.unpack_from('<I',data,(y*640+x)*4)[0];color=0
+            if left<=x<632 and 4<=y<20:
+                ch=ord(expected[(x-left)//16]);col=((x-left)%16)//2;row=(y-4)//2
+                if fonts[ch][row]&(1<<col):color=0xffff55
+            assert actual==color,('decade pixels',expected,x,y,hex(actual),hex(color))
+
 
 def verify_bonus_ui(folder):
     font_source=(Path(__file__).parent/'font8x8_basic.h').read_text()
@@ -113,6 +133,7 @@ def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     memory=(folder/'memory.bin').read_bytes()
     assert struct.unpack_from('<72H',memory,DS+0x9c44)==DELAYS,'Native legacy math changed the wheel timing curve'
     verify_video(folder,state,memory,window)
+    verify_decade(folder,state,memory)
     return state,memory
 
 def run(exe,game,folder):
@@ -121,15 +142,18 @@ def run(exe,game,folder):
     jobs={
       'installed':('round',game_csv,[],False),
       'capacity':('round',capacity,[],False),
-      'strength':('strength',b'PUZZLE,CATEGORY\nSTRENGTH METER TEST,PHRASE\n',[0x3920,0x3b00,0x3b00],True),
-      'bonus':('bonus',b'PUZZLE,CATEGORY\nRSTLNE CDM A B,BONUS TEST\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x0e08,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x0e08,0x1245,0x1e41,0x1c0d],True),
+      'strength':('strength',b'PUZZLE,CATEGORY,DATE\nSTRENGTH METER TEST,PHRASE,9/26/1995\n',[0x3920,0x3b00,0x3b00],True),
+      'bonus':('bonus',b'PUZZLE,CATEGORY,DATE\nRSTLNE CDM A B,BONUS TEST,2005-01-01\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x0e08,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x0e08,0x1245,0x1e41,0x1c0d],True),
     }
+    for label,date in [('eighties','10/1/84*'),('tens','6/15/2019'),('invalid-date','not a date')]:
+        jobs[label]=('round',f'PUZZLE,CATEGORY,DATE\nDATE LABEL TEST,PHRASE,{date}\n'.encode(),[],False)
     def job(name):
         scenario,data,keys,window=jobs[name];out=folder/name;state,memory=execute(exe,game,out,scenario,data,keys,window)
-        if name in ['installed','capacity']:
+        if name in ['installed','capacity','eighties','tens','invalid-date']:
             report,rows,_=check_puzzles.analyze(out/'PUZZLES.CSV')
             assert state['board'] in {r['board'] for r in rows},'Loaded board is not from the CSV'
             assert len(state['category'])<=12
+            if name in ['eighties','tens','invalid-date']:assert state['decade']=={'eighties':"80's",'tens':"2010's",'invalid-date':''}[name]
             if name=='capacity':assert state['category']=='AN ENTIRE...'
         elif name=='bonus':
             board=check_puzzles.board_for('RSTLNE CDM A B').encode();assert memory[DS+0x7b7a:DS+0x7b7a+52]==board
@@ -143,11 +167,13 @@ def run(exe,game,folder):
             assert memory[DS+0x7b72:DS+0x7b75]==b'CDM' and memory[DS+0x9c42]==ord('A')
             for ch in 'RSTLNECDMA':assert memory[DS+0x7baf+ord(ch)]==0
             assert int(state['keys'])==26
+            assert state['decade']=="2000's"
             assert state['bonus_phase']=='4','Bonus panels did not clear for timed solving'
             assert state['choice_timeouts']=='0' and state['auto_consonants']==state['auto_vowels']=='0',state
             assert 0<int(state['consonant_ms'])<30000 and 0<int(state['vowel_ms'])<10000,state
             verify_bonus_ui(out)
         else:
+            assert state['decade']=="90's"
             (out/'SNAP1.BIN').write_bytes((out/'state.txt.meter.bin').read_bytes());run_strength_smoke.verify_cover(out)
             trace=list((out/'state.txt.trace.bin').read_bytes());assert len(trace)>46 and min(trace)==1 and max(trace)==24,trace
             assert trace.index(24)<trace.index(1,1),trace

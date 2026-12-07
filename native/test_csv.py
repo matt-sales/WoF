@@ -2,6 +2,8 @@
 from pathlib import Path
 import argparse
 import csv
+import datetime
+import re
 import io
 import struct
 import subprocess
@@ -14,10 +16,35 @@ def text(rows,header=('PUZZLE','CATEGORY')):
     stream=io.StringIO(newline='');writer=csv.writer(stream,lineterminator='\r\n');writer.writerow(header);writer.writerows(rows);return stream.getvalue().encode()
 
 
-def expected_records(rows):
+def reference_year(value):
+    value=value.strip().removesuffix('*').strip()
+    if re.fullmatch(r'[0-9]{4}',value):parts=[int(value),1,1]
+    else:
+        match=re.fullmatch(r'([0-9]{1,4}) *([/-]) *([0-9]{1,2}) *\2 *([0-9]{1,4})',value)
+        if not match:return 0
+        first,_,second,last=match.groups()
+        if len(first)==4:parts=[int(first),int(second),int(last)]
+        elif len(last) in (2,4):
+            year=int(last)
+            if len(last)==2:year+=1900 if year>=70 else 2000
+            parts=[year,int(first),int(second)]
+        else:return 0
+    try:return datetime.date(*parts).year if parts[0]>=1000 else 0
+    except ValueError:return 0
+
+
+def date_years(data):
+    reader=csv.reader(io.StringIO(data.decode('utf-8-sig')))
+    header=next(row for row in reader if any(row));header=[cell.strip().upper() for cell in header]
+    if header.count('DATE')!=1:return {}
+    column=header.index('DATE')
+    return {n:reference_year(row[column]) if len(row)>column else 0 for n,row in enumerate(reader,2)}
+
+
+def expected_records(rows,years):
     samples=[];random=1987^0x43535631
     for n,row in enumerate(rows,1):
-        record=row['board'].encode()+row['display_category'].ljust(12).encode()+b'\0'*20
+        record=row['board'].encode()+row['display_category'].ljust(12).encode()+b'\0'*16+struct.pack('<H',years.get(row['record'],0))+b'\0'*2
         if n<=4:samples.append(record)
         else:
             random=(random*1664525+1013904223)&0xffffffff;slot=random%n
@@ -45,6 +72,17 @@ def run(executable,folder,real_csv=None):
         'over-capacity':text([(f'TEST PUZZLE {n}','THING') for n in range(100001)]),
         'buffer-crossing':text([('HELLO WORLD','PHRASE','X'*8200),('A SECOND PUZZLE','THING','Y'*10000)],('PUZZLE','CATEGORY','METADATA')),
     }
+    dates=['9/26/1984','10/1/84*','12/31/99','1/1/00','6/15/2019','2020-01-02',
+           '2024/2/29','1989','1-2-1995',' 9 / 26 / 1984 * ', '2/29/2000',
+           '1/1/69','1/1/70','1/1/2099','9999-12-31','', 'unknown','13/1/1984',
+           '2/30/1984','2/29/1900','2/29/2023','0/1/1984','1/0/1984','1/1/0000',
+           '1984-9/26','9/26/1984 notes','1984extra','19845','99','1/1/8','\u00e9'*300]
+    for index,date in enumerate(dates):
+        fixtures[f'date-{index:02}']=text([('DATED PUZZLE','THING',date)],('PUZZLE','CATEGORY','DATE'))
+    fixtures['date-sampling']=text([(f'DATED PUZZLE {n}','THING',f'1/1/{1980+n}') for n in range(35)],('PUZZLE','CATEGORY','DATE'))
+    fixtures['date-column-order']=text([('9/26/1984','THING','DATED PUZZLE')],('date','category','puzzle'))
+    fixtures['date-duplicate-ignored']=text([('DATED PUZZLE','THING','1984','2015')],('PUZZLE','CATEGORY','DATE','DATE'))
+    fixtures['date-short-row']=b'PUZZLE,CATEGORY,DATE\nUNDATED PUZZLE,THING\n'
     if real_csv:fixtures['installed-csv']=real_csv.read_bytes()
     for name,data in fixtures.items():
         path=folder/(name+'.csv');output=folder/(name+'.bin');path.write_bytes(data)
@@ -55,7 +93,7 @@ def run(executable,folder,real_csv=None):
         assert (result.returncode==0)==valid,(name,result.returncode,valid)
         if valid:
             content=output.read_bytes();assert struct.unpack_from('<I',content)[0]==len(rows),(name,'count')
-            assert content[4:]==expected_records(rows),(name,'sample or board/category mismatch')
+            assert content[4:]==expected_records(rows,date_years(data)),(name,'sample or board/category mismatch')
         print('PASS:',name,flush=True)
     print(f'PASS: {len(fixtures)} native CSV fixtures match reference acceptance and sampled records.')
 

@@ -99,6 +99,61 @@ static bool csvField(CsvReader *input, char *field, bool *bad, int *delimiter) {
     field[n] = 0;
     return !input->error;
 }
+// Optional DATE metadata never determines whether a puzzle is playable.
+// Kept in the reserved record tail, beyond the category's NUL terminator.
+static const U32 CSV_YEAR_OFFSET = 80;
+static U16 csvDateYear(const char *text) {
+    U32 part[3] = {0, 0, 0}, digits[3] = {0, 0, 0};
+    int count = 0;
+    char separator = 0;
+    const char *p = text;
+    for (;;) {
+        while (*p == ' ')
+            p++;
+        while (*p >= '0' && *p <= '9') {
+            if (++digits[count] > 4)
+                return 0;
+            part[count] = part[count] * 10 + *p++ - '0';
+        }
+        if (!digits[count])
+            return 0;
+        count++;
+        while (*p == ' ')
+            p++;
+        if (*p != '/' && *p != '-')
+            break;
+        if (count == 3 || separator && separator != *p)
+            return 0;
+        separator = *p++;
+    }
+    // The supplied compendium marks some approximate dates with an asterisk.
+    if (*p == '*')
+        p++;
+    while (*p == ' ')
+        p++;
+    if (*p)
+        return 0;
+    U32 year, month = 1, day = 1;
+    if (count == 1 && digits[0] == 4)
+        year = part[0];
+    else if (count == 3 && digits[0] == 4) {
+        year = part[0];
+        month = part[1];
+        day = part[2];
+    } else if (count == 3 && (digits[2] == 2 || digits[2] == 4)) {
+        month = part[0];
+        day = part[1];
+        year = digits[2] == 2 ? part[2] + (part[2] >= 70 ? 1900 : 2000) : part[2];
+    } else
+        return 0;
+    if (year < 1000 || year > 9999 || month < 1 || month > 12 || !day)
+        return 0;
+    static const U8 days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    U32 limit = days[month - 1];
+    if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))
+        limit++;
+    return day <= limit ? (U16)year : 0;
+}
 static bool csvRecord(const char *puzzle, const char *category, U8 *record) {
     char lines[4][14];
     int lengths[4] = {0, 0, 0, 0}, rows = 1;
@@ -173,7 +228,7 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
     if (reader.file == INVALID_HANDLE_VALUE)
         return false;
     bool header = false, ok = true;
-    int puzzleColumn = -1, categoryColumn = -1;
+    int puzzleColumn = -1, categoryColumn = -1, dateColumn = -1;
     int delimiter = 2;
     U32 random = seed ^ 0x43535631, eligible = 0;
     int first = reader.get();
@@ -183,7 +238,7 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
     } else
         reader.unget(first);
     while (ok && delimiter != 0) {
-        char puzzle[256] = {0}, category[256] = {0}, field[256];
+        char puzzle[256] = {0}, category[256] = {0}, date[256] = {0}, field[256];
         int column = 0;
         bool badRow = false, any = false;
         do {
@@ -213,13 +268,16 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
                     }
                     categoryColumn = column;
                 }
+                if (lstrcmpA(field, "DATE") == 0)
+                    dateColumn = dateColumn == -1 ? column : -2; // Ambiguous dates are ignored.
             } else if (column == puzzleColumn) {
                 lstrcpyA(puzzle, field);
                 badRow |= bad;
             } else if (column == categoryColumn) {
                 lstrcpyA(category, field);
                 badRow |= bad;
-            }
+            } else if (column == dateColumn && !bad)
+                lstrcpyA(date, field);
             if (++column > 256) {
                 ok = false;
                 break;
@@ -243,6 +301,9 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
         U8 record[84];
         if (!csvRecord(puzzle, category, record))
             continue;
+        U16 year = csvDateYear(date);
+        record[CSV_YEAR_OFFSET] = (U8)year;
+        record[CSV_YEAR_OFFSET + 1] = (U8)(year >> 8);
         if (++*count > 100000) {
             ok = false;
             break;

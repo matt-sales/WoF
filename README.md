@@ -6,6 +6,7 @@ The original game executable and graphics are required for a local build and are
 
 - Read up to 100,000 playable puzzles directly from an editable CSV.
 - Accept custom categories, with display limits that protect the original screen layout.
+- Show the puzzle's decade in the top-right corner when its optional DATE field can be parsed; leave it blank otherwise.
 - Share seen-answer history across players and Windows accounts on the same computer.
 - Give RSTLNE in the bonus round, followed by three other consonants and one other vowel. Large panels show the given letters on the left and your choices on the right; used letters disappear from the alphabet. Choose consonants within 30 seconds and the vowel within 10 seconds; at the deadline the game keeps your choices and randomly fills any empty slots.
 - Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins. The wheel animation runs about 25% faster for human and computer spins.
@@ -34,7 +35,7 @@ HELLO WORLD,PHRASE
 "READY, SET, GO!",MY OWN CATEGORY
 ```
 
-Puzzles must fit four rows of 13 tiles without splitting words. Categories permit up to 64 normalized printable ASCII characters; screen labels use at most 12, with aliases or ellipses for longer names. CLUE and parenthesized supplemental rows are ignored. Extra metadata columns are ignored. See [CSV Instructions.txt](CSV%20Instructions.txt) for the input rules.
+Puzzles must fit four rows of 13 tiles without splitting words. Categories permit up to 64 normalized printable ASCII characters; screen labels use at most 12, with aliases or ellipses for longer names. CLUE and parenthesized supplemental rows are ignored. An optional DATE column supplies the top-right decade label, such as `80's`, `90's`, `2000's` or `2010's`. Blank or unparseable dates leave it blank and do not exclude the puzzle. Other metadata columns are ignored. See [CSV Instructions.txt](CSV%20Instructions.txt) for the input rules.
 
 Optional validation lists rejected puzzles and category labels:
 

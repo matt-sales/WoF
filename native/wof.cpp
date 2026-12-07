@@ -1198,6 +1198,29 @@ static bool bonusLetterUsed(U8 letter) {
             return true;
     return bonusVowelValid && letter == mem[0x2ef30 + 0x9c42];
 }
+// The assembled board copy also copies the 32-byte category area. Its final
+// four reserved bytes carry native metadata; text still terminates at byte 12.
+static const U32 GAME_PUZZLE_YEAR = 0x2ef30 + 0x7c98 + CSV_YEAR_OFFSET - 52;
+static void puzzleDecade(char text[8]) {
+    text[0] = 0;
+    U32 year = csvInitialized ? readm(GAME_PUZZLE_YEAR, 2) : 0;
+    if (year < 1000 || year > 9999)
+        return;
+    U32 decade = year / 10 * 10;
+    if (decade >= 1900 && decade < 2000)
+        wsprintfA(text, "%02u's", decade % 100);
+    else
+        wsprintfA(text, "%u's", decade);
+}
+static void renderPuzzleDecade(const U32 palette[4]) {
+    char text[8];
+    puzzleDecade(text);
+    if (!text[0])
+        return;
+    int width = length(text) * 16, x = 632 - width;
+    pixelRect(x - 4, 0, width + 8, 24, palette[0]);
+    pixelText(text, x, 4, 2, palette[3]);
+}
 static void renderBonusUi(const U32 palette[4]) {
     if (!bonusUiPhase)
         return;
@@ -1272,6 +1295,7 @@ static void convertPixels() {
                 pixels[p] = pixels[p + 1] = pixels[p + 640] = pixels[p + 641] = col;
             }
         renderBonusUi(palette);
+        renderPuzzleDecade(palette);
     } else
         zero(pixels, sizeof(pixels));
 }
@@ -1466,6 +1490,7 @@ static void nativeInitializeCsv() {
         return;
     }
     csvInitialized = true;
+    writem(GAME_PUZZLE_YEAR, 0, 2); // No previous round's label during new-game setup.
     writem(0x40000 + GAME_PUZZLE_COUNT, count, 4);
     copy(mem + 0x40000 + GAME_RECORDS, records, 336);
     c.flags &= ~(CF | DF);
@@ -1712,7 +1737,8 @@ static void captureWindowFrame() {
 static void saveState() {
     char text[1024];
     U32 ds = 0x2ef30;
-    char board[53], category[13];
+    char board[53], category[13], decade[8];
+    puzzleDecade(decade);
     memString(ds + 0x7b7a, board, 53, 0);
     memString(ds + 0x7c98, category, 13, 0);
     wsprintfA(
@@ -1720,11 +1746,11 @@ static void saveState() {
         "exit=%u\r\nfault=%u\r\nmode=%u\r\nround=%u\r\nplayer=%u\r\nkeys=%u\r\nsteps=%u\r\npaint_"
         "frames=%u\r\npresent_frames=%u\r\naudio=%u\r\npalette=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%"
         "s\r\ncategory=%s\r\nbonus_phase=%u\r\nchoice_timeouts=%u\r\n"
-        "auto_consonants=%u\r\nauto_vowels=%u\r\nconsonant_ms=%u\r\nvowel_ms=%u\r\n",
+        "auto_consonants=%u\r\nauto_vowels=%u\r\nconsonant_ms=%u\r\nvowel_ms=%u\r\ndecade=%s\r\n",
         exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
         keyHead, steps, paintCount, presentCount, audio ? 1 : 0, cgaColorSelect, c.s[CS], c.ip,
         board, category, bonusUiPhase, bonusChoiceTimeouts, bonusAutoConsonants, bonusAutoVowels,
-        bonusConsonantMs, bonusVowelMs);
+        bonusConsonantMs, bonusVowelMs, decade);
     saveFile(statePath, text, length(text));
     saveFile(capturePath, mem + 0xb8000, 16384);
     saveFile(memoryPath, mem, sizeof(mem));

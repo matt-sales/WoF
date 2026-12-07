@@ -11,8 +11,8 @@ import time
 
 MAGIC=b'WOFHST1\n'
 
-def rows_text(rows):
-    stream=io.StringIO(newline='');writer=csv.writer(stream);writer.writerow(['PUZZLE','CATEGORY']);writer.writerows(rows)
+def rows_text(rows,header=('PUZZLE','CATEGORY')):
+    stream=io.StringIO(newline='');writer=csv.writer(stream);writer.writerow(header);writer.writerows(rows)
     return stream.getvalue().encode()
 
 def entries(path):
@@ -43,6 +43,19 @@ def run(exe,folder,game=None):
     claim('cycle',new_cycle=True);assert entries(history)[2]=='<NEW CYCLE>' and len(entries(history))==4
     claim('cycle-two');claim('cycle-end',2)
     print('PASS: persistence, answer identity, duplicates, exhaustion and preserved cycles.',flush=True)
+    # Date metadata must follow the actual claimed row, without becoming part
+    # of answer identity or reviving an answer when its date changes.
+    dated=folder/'dated.csv';dated_history=folder/'dated.hst'
+    if dated_history.exists():dated_history.unlink()
+    dated.write_bytes(rows_text([('FIRST DATED ANSWER','THING','9/26/1984'),('SECOND DATED ANSWER','THING','2015-01-01')],('PUZZLE','CATEGORY','DATE')))
+    first_dated=claim('dated-one',source_path=dated,history_path=dated_history)
+    assert struct.unpack_from('<H',first_dated,84)[0]==1984
+    dated.write_bytes(rows_text([('FIRST DATED ANSWER','RENAMED','2024'),('SECOND DATED ANSWER','THING','2015-01-01')],('PUZZLE','CATEGORY','DATE')))
+    second_dated=claim('dated-two',source_path=dated,history_path=dated_history)
+    assert struct.unpack_from('<H',second_dated,84)[0]==2015
+    claim('dated-exhausted',2,source_path=dated,history_path=dated_history)
+    assert entries(dated_history)==['FIRST DATED ANSWER','SECOND DATED ANSWER']
+    print('PASS: claimed dates stay with their answers; changing dates does not revive seen answers.',flush=True)
     # Independent processes (representing any player/installation) serialize the
     # entire selection-and-claim operation and cannot choose the same answer.
     history.unlink();source.write_bytes(rows_text([(f'CONCURRENT {n}','THING') for n in range(24)]))

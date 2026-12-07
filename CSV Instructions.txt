@@ -1,12 +1,27 @@
 The game reads PUZZLES.CSV directly. Edit this file, save it, and start a new
 game with wof.exe or Play.bat. No puzzle rebuild or conversion is required.
 
-Required columns: PUZZLE,CATEGORY. Extra metadata columns are ignored.
+Required columns: PUZZLE,CATEGORY. Optional column: DATE. Other metadata
+columns are ignored.
 Example:
 PUZZLE,CATEGORY
 HELLO WORLD,PHRASE
 A QUIET CABIN,COZY PLACES
 "READY, SET, GO!",MY CUSTOM CATEGORY
+
+DATE AND DECADE
+The optional DATE column shows a small decade label in the top-right corner:
+80's, 90's, 2000's, 2010's, and so on. Blank or unparseable dates display
+nothing; the puzzle remains playable. The game does not rewrite dates.
+Accepted formats: M/D/YYYY, M/D/YY, YYYY-MM-DD, YYYY/MM/DD, or a four-digit
+year. Month/day/year may also use hyphens. A trailing * marker is allowed,
+including the collection's 10/1/84* format. Real calendar dates are checked.
+Two-digit years 70-99 mean 1970-1999; 00-69 mean 2000-2069.
+Example:
+PUZZLE,CATEGORY,DATE
+A QUIET CABIN,PLACE,9/26/1984
+HELLO WORLD,PHRASE,2015-01-01
+AN UNDATED ANSWER,THING,
 
 Any category name is allowed, up to 64 printable ASCII characters. Long names
 show a shortened label of at most 12 characters so they stay inside the screen.
