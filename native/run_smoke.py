@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import zlib
+import re
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'upgrade'))
 import check_puzzles
 import run_strength_smoke
@@ -37,6 +38,8 @@ def verify_video(folder,state,memory,window):
             byte=memory[0xb8000+(y&1)*8192+(y//2)*80+x//4]
             expected=struct.pack('<I',palette[(byte>>(6-(x&3)*2))&3])*2
             offset=y*2*640*4+x*2*4
+            if int(state.get('bonus_phase','0')) and 104<=y<112 and x>=1 and x<209:
+                continue
             assert data[offset:offset+8]==data[offset+640*4:offset+640*4+8]==expected
     assert write_rgb_png(folder/'WINDOWS-FRAME.png',data,640,400)==set(palette)
     if window:
@@ -46,6 +49,49 @@ def verify_video(folder,state,memory,window):
         assert width>0 and height>0
         colors=write_rgb_png(folder/'WINDOWS-SURFACE.png',image[8:],width,height)
         assert colors==set(palette),'Actual GDI output has missing or incorrect colors'
+
+def verify_bonus_ui(folder):
+    font_source=(Path(__file__).parent/'font8x8_basic.h').read_text()
+    fonts=[]
+    for row in re.findall(r'\{([^{}]+)\}',font_source):
+        values=re.findall(r'0x[0-9a-fA-F]{2}',row)
+        if len(values)==8:fonts.append([int(value,16) for value in values])
+    assert len(fonts)==128
+    trace=list(struct.iter_unpack('8B',(folder/'state.txt.bonus-ui-trace.bin').read_bytes()))
+    assert trace and any(row[0]==1 and row[1]==0 for row in trace)
+    consonant_counts=[row[1] for row in trace if row[0]==1]
+    assert any(a>b for a,b in zip(consonant_counts,consonant_counts[1:])),'Backspace did not remove a consonant'
+    vowel_counts=[row[2] for row in trace if row[0]==2]
+    assert any(a>b for a,b in zip(vowel_counts,vowel_counts[1:])),'Backspace did not remove the vowel'
+    def glyph(data,ch,x,y,color):
+        for row in range(8):
+            for col in range(8):
+                expected=color if fonts[ch][row]&(1<<col) else 0
+                for dy in range(3):
+                    for dx in range(3):
+                        actual=struct.unpack_from('<I',data,((y+row*3+dy)*640+x+col*3+dx)*4)[0]
+                        assert actual==expected,(chr(ch),x,y,row,col,hex(actual),hex(expected))
+    for phase,count,valid,c,d,m,vowel,index in trace:
+        data=(folder/f'state.txt.bonus-ui-{index:02}.bin').read_bytes()
+        for n,ch in enumerate(b'RSTLNE'):glyph(data,ch,36+n*44,282,0xffff55)
+        chosen=[c,d,m]
+        for n in range(4):
+            accepted=n<count if n<3 else valid
+            ch=chosen[n] if n<3 else vowel
+            glyph(data,ch if accepted else ord('_'),356+n*48 if n<3 else 560,282,0x55ff55 if accepted else 0xff5555)
+        used=set(b'RSTLNE')|set(chosen[:count])|({vowel} if valid else set())
+        for letter in range(65,91):
+            cell=[]
+            for y in range(208,224):
+                for x in range(2+(letter-65)*16,18+(letter-65)*16):
+                    cell.append(struct.unpack_from('<I',data,(y*640+x)*4)[0])
+            assert (not any(cell))==(letter in used),(index,chr(letter),'alphabet availability')
+    first=next(row for row in trace if row[0]==1 and row[1]==0)
+    chosen=next(row for row in reversed(trace) if row[0]==2 and row[1]==3 and row[2]==1)
+    for name,row in [('BONUS-GIVEN',first),('BONUS-CHOSEN',chosen)]:
+        data=(folder/f'state.txt.bonus-ui-{row[7]:02}.bin').read_bytes()
+        write_rgb_png(folder/(name+'.png'),data,640,400)
+    print(f'PASS: {len(trace)} live bonus UI states: given/chosen large letters, alphabet gaps, rejection and Backspace.',flush=True)
 
 def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     folder.mkdir(parents=True,exist_ok=True)
@@ -72,7 +118,7 @@ def run(exe,game,folder):
       'installed':('round',game_csv,[],False),
       'capacity':('round',capacity,[],False),
       'strength':('strength',b'PUZZLE,CATEGORY\nSTRENGTH METER TEST,PHRASE\n',[0x3920,0x3b00,0x3b00],True),
-      'bonus':('bonus',b'PUZZLE,CATEGORY\nRSTLNE CDM A B,BONUS TEST\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x1c0d],False),
+      'bonus':('bonus',b'PUZZLE,CATEGORY\nRSTLNE CDM A B,BONUS TEST\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x0e08,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x0e08,0x1245,0x1e41,0x1c0d],True),
     }
     def job(name):
         scenario,data,keys,window=jobs[name];out=folder/name;state,memory=execute(exe,game,out,scenario,data,keys,window)
@@ -92,7 +138,9 @@ def run(exe,game,folder):
             assert struct.unpack_from('<H',memory,DS+0x9cd4)[0]==1
             assert memory[DS+0x7b72:DS+0x7b75]==b'CDM' and memory[DS+0x9c42]==ord('A')
             for ch in 'RSTLNECDMA':assert memory[DS+0x7baf+ord(ch)]==0
-            assert int(state['keys'])==21
+            assert int(state['keys'])==26
+            assert state['bonus_phase']=='4','Bonus panels did not clear for timed solving'
+            verify_bonus_ui(out)
         else:
             (out/'SNAP1.BIN').write_bytes((out/'state.txt.meter.bin').read_bytes());run_strength_smoke.verify_cover(out)
             trace=list((out/'state.txt.trace.bin').read_bytes());assert len(trace)>46 and min(trace)==1 and max(trace)==24,trace

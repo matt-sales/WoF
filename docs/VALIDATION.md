@@ -14,6 +14,7 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 - Malformed history and invalid CSV failures that preserve existing records; a 100,000-answer seen set and newly appended answers. The local complete-history filtering check took about 0.4 seconds.
 - Two normal round-loading launches sharing a history file: exactly one claim per launched round, distinct answers, no future-round claims, unchanged CSV.
 - Original-game integration scenarios for the installed CSV, a 100,000-row CSV, free RSTLNE plus three consonants/one vowel, and deterministic F1 strength selection with the opaque puzzle cover.
+- Sixteen live bonus UI states verify large RSTLNE on the left, accepted consonants/vowel on the right, alphabet gaps, free/duplicate rejection, Backspace for both selectors, and removal of the panels before timed solving. The bonus scenario exercises actual Win32 painting and captures the new layout.
 - Default-path startup created the Common AppData application directory and exited normally without claiming a puzzle.
 - A real Win32 hidden window drawing hundreds of completed, double-buffered GDI frames and opening the WinMM audio stream during the strength scenario. Native RGB screenshots were inspected.
 - The game requested CGA color-select 10h. Every converted pixel matched its source CGA pixels with black/bright green/red/yellow; a readback of the actual GDI backing bitmap also contained exactly those four colors. The visible window is updated in one final copy after drawing, avoiding the previous black-clear flash.

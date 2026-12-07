@@ -38,6 +38,12 @@ static U32 meterTime;
 static U16 startFrame, startSlot;
 static U8 meterTrace[256];
 static U32 meterCount;
+// Bonus presentation follows confirmed selector counts, not stale buffer bytes.
+static U8 bonusUiPhase, bonusConsonantCount, bonusVowelValid;
+static U32 bonusUiCaptureIndex = 0xffffffffu;
+static U8 bonusUiTrace[512];
+static U32 bonusUiTraceSize;
+static void captureBonusUi();
 static void scenarioPoll();
 static U32 steps = 0, exitCode = 0, dta = 0;
 static U16 cursorX, cursorY;
@@ -399,6 +405,16 @@ static void dosInterrupt() {
             return;
         bool blocking = instruction_ip == 0x4d35 && c.s[CS] == 0x1000;
         U32 caller = readm(linear(c.s[SS], reg(SP, 2)), 2);
+        if (instruction_ip == 0x4d48 && c.s[CS] == 0x1000) {
+            if (bonusUiPhase == 1 && caller == 0x422f) {
+                U32 count = readm(linear(c.s[SS], reg(BP, 2) - 8), 2);
+                bonusConsonantCount = (U8)(count > 3 ? 3 : count);
+                captureBonusUi();
+            } else if (bonusUiPhase == 2 && caller == 0x4139) {
+                bonusVowelValid = readm(linear(c.s[SS], reg(BP, 2) - 6), 2) != 0;
+                captureBonusUi();
+            }
+        }
         bool selector = instruction_ip == 0x4d48 &&
                             (caller == 0x422f || caller == 0x4139 || caller == 0x01b1) ||
                         c.s[CS] == 0x4000 && readm(0x40000 + GAME_METER_ACTIVE, 1);
@@ -1071,6 +1087,73 @@ static void initAudio() {
         audioHeaders[i].dwFlags |= WHDR_DONE;
     }
 }
+static void pixelRect(int x, int y, int width, int height, U32 color) {
+    for (int row = y; row < y + height && row < 400; row++)
+        for (int col = x; col < x + width && col < 640; col++)
+            if (row >= 0 && col >= 0)
+                pixels[row * 640 + col] = color;
+}
+static void pixelText(const char *text, int x, int y, int scale, U32 color) {
+    for (int n = 0; text[n]; n++) {
+        U8 ch = (U8)text[n];
+        if (ch >= 128)
+            continue;
+        for (int row = 0; row < 8; row++)
+            for (int col = 0; col < 8; col++)
+                if (font8x8_basic[ch][row] & (1 << col))
+                    pixelRect(x + n * 8 * scale + col * scale, y + row * scale, scale, scale,
+                              color);
+    }
+}
+static bool bonusLetterUsed(U8 letter) {
+    const char *given = "RSTLNE";
+    for (int i = 0; i < 6; i++)
+        if (letter == given[i])
+            return true;
+    for (int i = 0; i < bonusConsonantCount; i++)
+        if (letter == mem[0x2ef30 + 0x7b72 + i])
+            return true;
+    return bonusVowelValid && letter == mem[0x2ef30 + 0x9c42];
+}
+static void renderBonusUi(const U32 palette[4]) {
+    if (!bonusUiPhase)
+        return;
+    // Original font-0 alphabet: x=1+8*index, baseline y=110, seven pixels high.
+    for (int i = 0; i < 26; i++)
+        if (bonusLetterUsed((U8)('A' + i)))
+            pixelRect(2 + i * 16, 208, 16, 16, palette[0]);
+    if (bonusUiPhase > 3)
+        return; // Preserve original timed answer entry and countdown.
+    pixelRect(0, 236, 640, 164, palette[0]);
+    for (int x = 16; x <= 336; x += 320) {
+        pixelRect(x, 236, 288, 2, palette[1]);
+        pixelRect(x, 342, 288, 2, palette[1]);
+        pixelRect(x, 236, 2, 108, palette[1]);
+        pixelRect(x + 286, 236, 2, 108, palette[1]);
+    }
+    pixelText("GIVEN LETTERS", 32, 248, 2, palette[2]);
+    pixelText("YOUR LETTERS", 352, 248, 2, palette[2]);
+    const char *given = "RSTLNE";
+    for (int i = 0; i < 6; i++) {
+        char text[2] = {given[i], 0};
+        pixelText(text, 36 + i * 44, 282, 3, palette[3]);
+    }
+    pixelText("CONSONANTS", 352, 324, 1, palette[3]);
+    pixelText("VOWEL", 552, 324, 1, palette[3]);
+    pixelRect(530, 278, 2, 34, palette[1]);
+    for (int i = 0; i < 4; i++) {
+        U8 letter = i < 3 ? mem[0x2ef30 + 0x7b72 + i] : mem[0x2ef30 + 0x9c42];
+        bool chosen = i < 3 ? i < bonusConsonantCount : bonusVowelValid != 0;
+        char text[2] = {(char)(chosen && letter >= 'A' && letter <= 'Z' ? letter : '_'), 0};
+        pixelText(text, i < 3 ? 356 + i * 48 : 560, 282, 3, palette[chosen ? 1 : 2]);
+    }
+    const char *prompt = bonusUiPhase == 1   ? "CHOOSE 3 CONSONANTS, THEN ENTER"
+                         : bonusUiPhase == 2 ? "CHOOSE 1 VOWEL, THEN ENTER"
+                                             : "REVEALING YOUR LETTERS";
+    pixelText(prompt, (640 - length(prompt) * 16) / 2, 360, 2, palette[3]);
+    if (bonusUiPhase < 3)
+        pixelText("BACKSPACE TO CHANGE", 248, 390, 1, palette[1]);
+}
 static void convertPixels() {
     // CGA color-select bits: RGBI background, intensity (bit 4), palette (bit 5).
     // Honor the game's BIOS/port requests instead of forcing cyan/magenta/white.
@@ -1096,6 +1179,7 @@ static void convertPixels() {
                 int p = y * 1280 + x * 2;
                 pixels[p] = pixels[p + 1] = pixels[p + 640] = pixels[p + 641] = col;
             }
+        renderBonusUi(palette);
     } else
         zero(pixels, sizeof(pixels));
 }
@@ -1278,6 +1362,7 @@ static void loadScript() {
     }
 }
 static void nativeInitializeCsv() {
+    bonusUiPhase = bonusConsonantCount = bonusVowelValid = 0;
     char path[MAX_PATH];
     U32 count = 0;
     U8 records[336];
@@ -1315,6 +1400,7 @@ static void nativeClaimRound() {
         }
         return;
     }
+    bonusUiPhase = bonusConsonantCount = bonusVowelValid = 0;
     U32 round = readm(linear(c.s[DS], 0x4808), 2);
     // The assembly wraps the record index for CSVs with fewer than four rows.
     U32 slot = round % (total < 4 ? total : 4);
@@ -1390,6 +1476,22 @@ static void artifact(const char *name, const void *data, U32 size) {
     char path[MAX_PATH];
     wsprintfA(path, "%s.%s", statePath, name);
     saveFile(path, data, size);
+}
+static void captureBonusUi() {
+    if (scenario != 1 || bonusUiCaptureIndex == scriptIndex ||
+        bonusUiTraceSize + 8 > sizeof(bonusUiTrace))
+        return;
+    bonusUiCaptureIndex = scriptIndex;
+    U8 entry[8] = {bonusUiPhase,          bonusConsonantCount,   bonusVowelValid,
+                   mem[0x2ef30 + 0x7b72], mem[0x2ef30 + 0x7b73], mem[0x2ef30 + 0x7b74],
+                   mem[0x2ef30 + 0x9c42], (U8)scriptIndex};
+    copy(bonusUiTrace + bonusUiTraceSize, entry, 8);
+    bonusUiTraceSize += 8;
+    artifact("bonus-ui-trace.bin", bonusUiTrace, bonusUiTraceSize);
+    convertPixels();
+    char name[48];
+    wsprintfA(name, "bonus-ui-%02u.bin", scriptIndex);
+    artifact(name, pixels, sizeof(pixels));
 }
 static void scenarioPoll() {
     U32 ds = 0x2ef30;
@@ -1519,10 +1621,10 @@ static void saveState() {
         text,
         "exit=%u\r\nfault=%u\r\nmode=%u\r\nround=%u\r\nplayer=%u\r\nkeys=%u\r\nsteps=%u\r\npaint_"
         "frames=%u\r\npresent_frames=%u\r\naudio=%u\r\npalette=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%"
-        "s\r\ncategory=%s\r\n",
+        "s\r\ncategory=%s\r\nbonus_phase=%u\r\n",
         exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
         keyHead, steps, paintCount, presentCount, audio ? 1 : 0, cgaColorSelect, c.s[CS], c.ip,
-        board, category);
+        board, category, bonusUiPhase);
     saveFile(statePath, text, length(text));
     saveFile(capturePath, mem + 0xb8000, 16384);
     saveFile(memoryPath, mem, sizeof(mem));
@@ -1674,6 +1776,22 @@ extern "C" void WINAPI WinMainCRTStartup() {
     startTime = frameTime = lastUpdate = timeGetTime();
     while (!stopped) {
         for (int i = 0; i < 20000 && !stopped; i++) {
+            if (c.s[CS] == 0x4000 && c.ip == 9) {
+                bonusUiPhase = 1;
+                bonusConsonantCount = bonusVowelValid = 0;
+            } else if (bonusUiPhase && c.s[CS] == 0x1000) {
+                if (c.ip == 0x4101) {
+                    bonusUiPhase = 2;
+                    bonusConsonantCount = 3;
+                    bonusVowelValid = 0;
+                } else if (c.ip == 0x21c3) {
+                    bonusUiPhase = 3;
+                    bonusVowelValid = 1;
+                } else if (c.ip == 0x0589)
+                    bonusUiPhase = 4;
+                else if (c.ip == 0x21fd)
+                    bonusUiPhase = 0;
+            }
             if (scenario == 2 && c.s[CS] == 0x1000 && c.ip == 0x0d76) {
                 scenarioPoll();
                 if (stopped)
