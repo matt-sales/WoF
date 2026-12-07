@@ -41,10 +41,19 @@ def date_years(data):
     return {n:reference_year(row[column]) if len(row)>column else 0 for n,row in enumerate(reader,2)}
 
 
-def expected_records(rows,years):
+def round_kinds(data):
+    reader=csv.reader(io.StringIO(data.decode('utf-8-sig')))
+    header=next(row for row in reader if any(row));header=[cell.strip().upper() for cell in header]
+    name='TYPE' if 'TYPE' in header else 'ROUND'
+    if header.count(name)!=1:return {}
+    column=header.index(name)
+    return {n:int(len(row)>column and row[column].strip().upper()=='BR') for n,row in enumerate(reader,2)}
+
+
+def expected_records(rows,years,kinds):
     samples=[];random=1987^0x43535631
     for n,row in enumerate(rows,1):
-        record=row['board'].encode()+row['display_category'].ljust(12).encode()+b'\0'*16+struct.pack('<H',years.get(row['record'],0))+b'\0'*2
+        record=row['board'].encode()+row['display_category'].ljust(12).encode()+b'\0'*16+struct.pack('<H',years.get(row['record'],0))+bytes([kinds.get(row['record'],0),0])
         if n<=4:samples.append(record)
         else:
             random=(random*1664525+1013904223)&0xffffffff;slot=random%n
@@ -83,6 +92,10 @@ def run(executable,folder,real_csv=None):
     fixtures['date-column-order']=text([('9/26/1984','THING','DATED PUZZLE')],('date','category','puzzle'))
     fixtures['date-duplicate-ignored']=text([('DATED PUZZLE','THING','1984','2015')],('PUZZLE','CATEGORY','DATE','DATE'))
     fixtures['date-short-row']=b'PUZZLE,CATEGORY,DATE\nUNDATED PUZZLE,THING\n'
+    fixtures['round-column']=text([('BONUS PUZZLE','THING',' br '),('REGULAR PUZZLE','THING','R1'),('UNKNOWN TYPE','THING','?')],('PUZZLE','CATEGORY','round'))
+    fixtures['type-precedence']=text([('BONUS PUZZLE','THING','R1','BR'),('REGULAR PUZZLE','THING','BR','R2')],('PUZZLE','CATEGORY','ROUND','TYPE'))
+    fixtures['type-duplicate-ignored']=text([('AMBIGUOUS TYPE','THING','BR','BR')],('PUZZLE','CATEGORY','TYPE','TYPE'))
+    fixtures['type-bad-ignored']=text([('REGULAR PUZZLE','THING','BR'+'X'*300)],('PUZZLE','CATEGORY','TYPE'))
     if real_csv:fixtures['installed-csv']=real_csv.read_bytes()
     for name,data in fixtures.items():
         path=folder/(name+'.csv');output=folder/(name+'.bin');path.write_bytes(data)
@@ -93,7 +106,7 @@ def run(executable,folder,real_csv=None):
         assert (result.returncode==0)==valid,(name,result.returncode,valid)
         if valid:
             content=output.read_bytes();assert struct.unpack_from('<I',content)[0]==len(rows),(name,'count')
-            assert content[4:]==expected_records(rows,date_years(data)),(name,'sample or board/category mismatch')
+            assert content[4:]==expected_records(rows,date_years(data),round_kinds(data)),(name,'sample or board/category mismatch')
         print('PASS:',name,flush=True)
     print(f'PASS: {len(fixtures)} native CSV fixtures match reference acceptance and sampled records.')
 

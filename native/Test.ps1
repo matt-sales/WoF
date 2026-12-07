@@ -19,6 +19,7 @@ Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'test_cpu.py'), '--exe', $Exe
 Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'test_heap.py'), '--exe', $Exe, '--output', (Join-Path $OutputDirectory 'heap'))
 Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'test_csv.py'), '--exe', $Exe, '--output', (Join-Path $OutputDirectory 'csv'), '--csv', (Join-Path $GameRoot 'PUZZLES.CSV'))
 Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'test_history.py'), '--exe', $Exe, '--output', (Join-Path $OutputDirectory 'history'), '--game', $GameRoot)
+Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'test_rounds.py'), '--exe', $Exe, '--output', (Join-Path $OutputDirectory 'rounds'), '--game', $GameRoot)
 Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'run_smoke.py'), '--exe', $Exe, '--game', $GameRoot, '--output', (Join-Path $OutputDirectory 'gameplay'))
 Invoke-Check -Arguments @((Join-Path $PSScriptRoot 'test_bonus_clock.py'), '--exe', $Exe, '--output', (Join-Path $OutputDirectory 'bonus-clock'), '--game', $GameRoot)
 Write-Output "Windows validation passed. Reports and screenshots: $OutputDirectory"

@@ -142,8 +142,8 @@ def run(exe,game,folder):
     jobs={
       'installed':('round',game_csv,[],False),
       'capacity':('round',capacity,[],False),
-      'strength':('strength',b'PUZZLE,CATEGORY,DATE\nSTRENGTH METER TEST,PHRASE,9/26/1995\n',[0x3920,0x3b00,0x3b00],True),
-      'bonus':('bonus',b'PUZZLE,CATEGORY,DATE\nRSTLNE CDM A B,BONUS TEST,2005-01-01\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x0e08,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x0e08,0x1245,0x1e41,0x1c0d],True),
+      'strength':('strength',b'PUZZLE,CATEGORY,DATE,ROUND\nSTRENGTH METER TEST,PHRASE,9/26/1995,R1\nBONUS ONLY PUZZLE,THING,2005,BR\n',[0x3920,0x3b00,0x3b00],True),
+      'bonus':('bonus',b'PUZZLE,CATEGORY,DATE,TYPE\nREGULAR ONLY PUZZLE,THING,1995,R1\nRSTLNE CDM A B,BONUS TEST,2005-01-01,BR\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x0e08,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x0e08,0x1245,0x1e41,0x1c0d],True),
     }
     for label,date in [('eighties','10/1/84*'),('tens','6/15/2019'),('invalid-date','not a date')]:
         jobs[label]=('round',f'PUZZLE,CATEGORY,DATE\nDATE LABEL TEST,PHRASE,{date}\n'.encode(),[],False)
@@ -174,6 +174,7 @@ def run(exe,game,folder):
             verify_bonus_ui(out)
         else:
             assert state['decade']=="90's"
+            assert ' '.join(state['board'].split())=='STRENGTH METER TEST'
             (out/'SNAP1.BIN').write_bytes((out/'state.txt.meter.bin').read_bytes());run_strength_smoke.verify_cover(out)
             trace=list((out/'state.txt.trace.bin').read_bytes());assert len(trace)>46 and min(trace)==1 and max(trace)==24,trace
             assert trace.index(24)<trace.index(1,1),trace

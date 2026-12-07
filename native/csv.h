@@ -101,7 +101,8 @@ static bool csvField(CsvReader *input, char *field, bool *bad, int *delimiter) {
 }
 // Optional DATE metadata never determines whether a puzzle is playable.
 // Kept in the reserved record tail, beyond the category's NUL terminator.
-static const U32 CSV_YEAR_OFFSET = 80;
+static const U32 CSV_YEAR_OFFSET = 80, CSV_BONUS_OFFSET = 82;
+enum CsvRoundKind { CSV_ANY, CSV_REGULAR, CSV_BONUS };
 static U16 csvDateYear(const char *text) {
     U32 part[3] = {0, 0, 0}, digits[3] = {0, 0, 0};
     int count = 0;
@@ -217,7 +218,8 @@ static bool csvRecord(const char *puzzle, const char *category, U8 *record) {
 // probes retain the original four-row reservoir contract.
 static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336],
                           bool (*seen)(const char *) = 0, U32 *eligibleOut = 0,
-                          char selected[4][256] = 0) {
+                          char selected[4][256] = 0, int roundKind = CSV_ANY, U32 *unseenOut = 0,
+                          U32 *regularOut = 0) {
     static CsvReader reader;
     zero(&reader, sizeof(reader));
     reader.held = -2;
@@ -228,9 +230,11 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
     if (reader.file == INVALID_HANDLE_VALUE)
         return false;
     bool header = false, ok = true;
-    int puzzleColumn = -1, categoryColumn = -1, dateColumn = -1;
+    int puzzleColumn = -1, categoryColumn = -1, dateColumn = -1, typeColumn = -1;
+    bool explicitType = false, preferredBonus = false;
     int delimiter = 2;
-    U32 random = seed ^ 0x43535631, eligible = 0;
+    U32 random = seed ^ 0x43535631, eligible = 0, unseen = 0, regular = 0;
+    U32 sampleSize = roundKind == CSV_ANY ? 4 : 1;
     int first = reader.get();
     if (first == 0xef) {
         if (reader.get() != 0xbb || reader.get() != 0xbf)
@@ -238,7 +242,7 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
     } else
         reader.unget(first);
     while (ok && delimiter != 0) {
-        char puzzle[256] = {0}, category[256] = {0}, date[256] = {0}, field[256];
+        char puzzle[256] = {0}, category[256] = {0}, date[256] = {0}, type[256] = {0}, field[256];
         int column = 0;
         bool badRow = false, any = false;
         do {
@@ -270,6 +274,11 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
                 }
                 if (lstrcmpA(field, "DATE") == 0)
                     dateColumn = dateColumn == -1 ? column : -2; // Ambiguous dates are ignored.
+                if (lstrcmpA(field, "TYPE") == 0) {
+                    typeColumn = explicitType ? -2 : column;
+                    explicitType = true;
+                } else if (lstrcmpA(field, "ROUND") == 0 && !explicitType)
+                    typeColumn = typeColumn == -1 ? column : -2;
             } else if (column == puzzleColumn) {
                 lstrcpyA(puzzle, field);
                 badRow |= bad;
@@ -278,6 +287,8 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
                 badRow |= bad;
             } else if (column == dateColumn && !bad)
                 lstrcpyA(date, field);
+            else if (column == typeColumn && !bad)
+                lstrcpyA(type, field);
             if (++column > 256) {
                 ok = false;
                 break;
@@ -304,18 +315,38 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
         U16 year = csvDateYear(date);
         record[CSV_YEAR_OFFSET] = (U8)year;
         record[CSV_YEAR_OFFSET + 1] = (U8)(year >> 8);
+        bool bonus = lstrcmpA(type, "BR") == 0;
+        record[CSV_BONUS_OFFSET] = bonus ? 1 : 0;
+        if (!bonus)
+            regular++;
         if (++*count > 100000) {
             ok = false;
             break;
         }
         if (seen && seen(puzzle))
             continue;
+        unseen++;
+        if (roundKind == CSV_REGULAR && bonus)
+            continue; // Keep BR answers reserved, even when regular answers repeat.
+        if (roundKind == CSV_BONUS) {
+            if (bonus && !preferredBonus) {
+                // Discard the provisional regular fallback when the first
+                // unseen BR appears; sample uniformly from BR from here on.
+                preferredBonus = true;
+                eligible = 0;
+                zero(records, 336);
+                if (selected)
+                    zero(selected, 4 * 256);
+            }
+            if (!bonus && preferredBonus)
+                continue;
+        }
         U32 slot = eligible++;
-        if (eligible > 4) {
+        if (eligible > sampleSize) {
             random = random * 1664525u + 1013904223u;
             slot = random % eligible;
         }
-        if (slot < 4) {
+        if (slot < sampleSize) {
             copy(records + slot * 84, record, 84);
             if (selected)
                 lstrcpyA(selected[slot], puzzle);
@@ -324,5 +355,9 @@ static bool loadCsvNative(const char *path, U32 seed, U32 *count, U8 records[336
     CloseHandle(reader.file);
     if (eligibleOut)
         *eligibleOut = eligible;
+    if (unseenOut)
+        *unseenOut = unseen;
+    if (regularOut)
+        *regularOut = regular;
     return ok && header && *count > 0;
 }

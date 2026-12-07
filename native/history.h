@@ -4,7 +4,7 @@
 // A record starting FF and otherwise zero begins another cycle; old cycles remain.
 #pragma once
 static char historyPath[MAX_PATH];
-static bool noHistory = false, allowNewCycle = false;
+static bool noHistory = false, allowNewCycle = true;
 static const char *historyError;
 struct HistoryEntry {
     HistoryEntry *next;
@@ -148,9 +148,10 @@ static bool historyAppend(HANDLE file, const U8 record[64]) {
     FlushFileBuffers(file);
     return false;
 }
-// 0 = claimed, 2 = exhausted/declined, 1 = I/O/invalid input. No future rounds
+// 0 = claimed, 2 = diagnostic stop on exhaustion, 1 = I/O/invalid input. No future rounds
 // are reserved: another process sees a claim before this round is displayed.
-static int historySelect(const char *csvPath, U8 chosen[84], U32 *total) {
+static int historySelect(const char *csvPath, U8 chosen[84], U32 *total,
+                         int roundKind = CSV_REGULAR) {
     bool reset = allowNewCycle;
     for (;;) {
         HANDLE file = historyOpen();
@@ -159,23 +160,41 @@ static int historySelect(const char *csvPath, U8 chosen[84], U32 *total) {
         bool ok = historyLoad(file);
         U8 records[336];
         char answers[4][256];
-        U32 eligible = 0;
+        U32 eligible = 0, unseen = 0, regular = 0;
         if (!ok)
             historyError = "Shared puzzle history is invalid or unreadable. Restore its backup "
                            "before playing.";
         else {
             ok = loadCsvNative(csvPath, timeGetTime() ^ GetCurrentProcessId() ^ readm(0x46c, 4),
-                               total, records, historySeen, &eligible, answers);
+                               total, records, historySeen, &eligible, answers, roundKind, &unseen,
+                               &regular);
             if (!ok)
                 historyError = "CSV must contain 1..100,000 valid playable rows.";
         }
-        if (ok && !eligible && reset) {
+        if (ok && roundKind == CSV_REGULAR && !regular) {
+            ok = false;
+            historyError = "CSV needs at least one playable non-BR puzzle for regular rounds.";
+        }
+        if (ok && !eligible && unseen && roundKind == CSV_REGULAR) {
+            // Only reserved BR answers remain unseen. Repeat within the regular
+            // pool without clearing those reservations or starting a new cycle.
+            ok = loadCsvNative(csvPath, timeGetTime() ^ GetCurrentProcessId(), total, records, 0,
+                               &eligible, answers, CSV_REGULAR);
+            if (!ok)
+                historyError = "Could not select a repeat from the regular puzzle pool.";
+            else
+                writeLog("Regular answers exhausted; repeating regular puzzles while BR remain "
+                         "reserved.");
+        }
+        if (ok && !unseen && reset) {
             U8 marker[64] = {255};
             ok = historyAppend(file, marker);
             if (ok) {
                 historyClear();
+                writeLog(
+                    "All playable answers have been seen; starting a new shared history cycle.");
                 ok = loadCsvNative(csvPath, timeGetTime() ^ GetCurrentProcessId(), total, records,
-                                   historySeen, &eligible, answers);
+                                   historySeen, &eligible, answers, roundKind);
             }
             if (!ok)
                 historyError = "Could not start a new puzzle-history cycle.";
@@ -196,15 +215,6 @@ static int historySelect(const char *csvPath, U8 chosen[84], U32 *total) {
             return 1;
         if (eligible)
             return 0;
-        if (headless || hiddenWindow)
-            return 2;
-        if (MessageBoxA(window,
-                        "Every playable answer in this CSV has been seen. Start a new cycle?\n\n"
-                        "The CSV stays unchanged and previous history is preserved.",
-                        "Wheel of Fortune", MB_YESNO | MB_ICONQUESTION) != IDYES)
-            return 2;
-        // Release the exclusive handle while asking. Re-check after reacquiring,
-        // since another running game may have started a cycle in the meantime.
-        reset = true;
+        return 2; // Only the explicit --stop-on-exhaustion diagnostic declines rollover.
     }
 }

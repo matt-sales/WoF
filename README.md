@@ -8,6 +8,7 @@ The original game executable and graphics are required for a local build and are
 - Accept custom categories, with display limits that protect the original screen layout.
 - Show the puzzle's decade in the top-right corner when its optional DATE field can be parsed; leave it blank otherwise.
 - Share seen-answer history across players and Windows accounts on the same computer.
+- Reserve BR puzzles for bonus rounds, fall back to regular puzzles when needed, and automatically start another history cycle after all answers have been used.
 - Give RSTLNE in the bonus round, followed by three other consonants and one other vowel. Large panels show the given letters on the left and your choices on the right; used letters disappear from the alphabet. Choose consonants within 30 seconds and the vowel within 10 seconds; at the deadline the game keeps your choices and randomly fills any empty slots.
 - Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins. The wheel animation runs about 25% faster for human and computer spins.
 - Ignore letters already called in the current puzzle during solve entry, while allowing repeated missing letters and normal editing.
@@ -35,7 +36,7 @@ HELLO WORLD,PHRASE
 "READY, SET, GO!",MY OWN CATEGORY
 ```
 
-Puzzles must fit four rows of 13 tiles without splitting words. Categories permit up to 64 normalized printable ASCII characters; screen labels use at most 12, with aliases or ellipses for longer names. CLUE and parenthesized supplemental rows are ignored. An optional DATE column supplies the top-right decade label, such as `80's`, `90's`, `2000's` or `2010's`. Blank or unparseable dates leave it blank and do not exclude the puzzle. Other metadata columns are ignored. See [CSV Instructions.txt](CSV%20Instructions.txt) for the input rules.
+Puzzles must fit four rows of 13 tiles without splitting words. Categories permit up to 64 normalized printable ASCII characters; screen labels use at most 12, with aliases or ellipses for longer names. CLUE and parenthesized supplemental rows are ignored. An optional DATE column supplies the top-right decade label, such as `80's`, `90's`, `2000's` or `2010's`. Blank or unparseable dates leave it blank and do not exclude the puzzle. An optional TYPE column (or ROUND, as used by the supplied collection) marks bonus puzzles with `BR`; other values and blank types mean regular puzzles. Other metadata columns are ignored. See [CSV Instructions.txt](CSV%20Instructions.txt) for the input rules.
 
 Optional validation lists rejected puzzles and category labels:
 
@@ -51,11 +52,11 @@ A round randomly selects an unseen eligible CSV row and saves its normalized ans
 
 Identity uses the full uppercase answer with normalized whitespace, independently of category or row position. Duplicate answers are excluded together after one has been used; changing categories or sorting the CSV does not revive them. Editing the answer's spelling or punctuation creates a different identity. Duplicate unseen rows can increase that answer's selection probability until it is used; selection is weighted by eligible CSV rows.
 
-New answers added to the CSV become eligible automatically. Once all playable answers in the current CSV have been seen, the game offers to start another cycle. Declining closes the game. Starting a cycle permits repeats and appends a cycle marker; previous records are retained. This shared reset applies to other running games too. Concurrent Windows games serialize selection and saving through an exclusive file handle.
+New answers added to the CSV become eligible automatically. Bonus rounds choose unseen BR puzzles first, then unseen regular puzzles if no unseen BR remains. Regular rounds use regular puzzles only; once that pool is exhausted they may repeat regular answers while unseen BR answers stay reserved. Once every playable answer in the CSV has been seen, the game automatically starts another cycle. This clears the active seen set and appends a cycle marker; previous records are retained. This shared reset applies to other running games too. Concurrent Windows games serialize selection and saving through an exclusive file handle.
 
 Back up `PUZZLES.HST` to preserve history. The file is separate from the puzzle collection and grows by 64 bytes per played round, plus 64 bytes per cycle: approximately 6.4 MB per 100,000 rounds. Invalid or unwritable history stops selection with an error instead of silently repeating answers. Close games before restoring a backup. Renaming the file while games are closed deliberately starts a fresh history.
 
-`--history 'C:\some\existing-folder\test.hst'` selects an isolated history file for testing; it overrides the system-wide default. `--no-history` is a diagnostic/reference mode. `--new-cycle` permits automatic rollover on exhaustion; ordinary interactive play asks first.
+`--history 'C:\some\existing-folder\test.hst'` selects an isolated history file for testing; it overrides the system-wide default. `--no-history` is a diagnostic/reference mode. Automatic rollover is the default. `--stop-on-exhaustion` is a diagnostic flag that stops instead; `--new-cycle` explicitly restores the default.
 
 ## Build on Windows
 

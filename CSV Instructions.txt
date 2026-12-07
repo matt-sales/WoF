@@ -1,8 +1,8 @@
 The game reads PUZZLES.CSV directly. Edit this file, save it, and start a new
 game with wof.exe or Play.bat. No puzzle rebuild or conversion is required.
 
-Required columns: PUZZLE,CATEGORY. Optional column: DATE. Other metadata
-columns are ignored.
+Required columns: PUZZLE,CATEGORY. Optional columns: DATE and TYPE (or ROUND).
+Other metadata columns are ignored.
 Example:
 PUZZLE,CATEGORY
 HELLO WORLD,PHRASE
@@ -23,6 +23,17 @@ A QUIET CABIN,PLACE,9/26/1984
 HELLO WORLD,PHRASE,2015-01-01
 AN UNDATED ANSWER,THING,
 
+BONUS PUZZLES
+Use TYPE or ROUND to mark bonus puzzles with BR (case and surrounding spaces
+are ignored). If both columns exist, TYPE takes priority. Other values, blank
+types or a missing type column mean regular puzzles. Regular rounds require
+at least one playable regular puzzle.
+Bonus rounds prefer unseen BR puzzles, then use unseen regular puzzles when
+no unseen BR is available. Regular rounds never consume BR puzzles: if all
+regular answers have been seen while unseen BR remains, regular answers may
+repeat. Once every playable answer has been seen, a new shared history cycle
+starts automatically. The CSV stays unchanged and old history records remain.
+
 Any category name is allowed, up to 64 printable ASCII characters. Long names
 show a shortened label of at most 12 characters so they stay inside the screen.
 Text becomes uppercase. Save as UTF-8 or ASCII; use standard CSV quoting.
@@ -36,7 +47,8 @@ answer when each round starts. All players on this computer share a separate
 history file in Common AppData\WoF\PUZZLES.HST (normally
 C:\ProgramData\WoF\PUZZLES.HST). The CSV is never changed by the game.
 Duplicate normalized answers share history even when categories differ. When all
-playable answers have been seen, the game offers a new cycle and keeps old records.
+playable answers have been seen, the game automatically starts a new cycle
+and keeps old records.
 Back up the history file separately if you want to preserve which answers were used.
 
 Check Puzzles.bat is optional. It creates reports without compiling data:

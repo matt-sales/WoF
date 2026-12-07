@@ -1507,7 +1507,20 @@ static void nativeClaimRound() {
     U8 record[84];
     U32 total = 0;
     wsprintfA(path, "%s\\PUZZLES.CSV", gameRoot);
-    int result = historySelect(path, record, &total);
+    U32 round = readm(linear(c.s[DS], 0x4808), 2);
+    int kind = round == 3 ? CSV_BONUS : CSV_REGULAR;
+    int result;
+    if (noHistory) {
+        U8 choices[336];
+        U32 eligible = 0;
+        bool ok = loadCsvNative(path, timeGetTime() ^ GetCurrentProcessId(), &total, choices, 0,
+                                &eligible, 0, kind);
+        result = ok && eligible ? 0 : 1;
+        historyError = "CSV must contain playable regular puzzles; BR puzzles are bonus-only.";
+        if (!result)
+            copy(record, choices, 84);
+    } else
+        result = historySelect(path, record, &total, kind);
     if (result) {
         if (result == 1)
             host_fault(historyError);
@@ -1520,12 +1533,12 @@ static void nativeClaimRound() {
     }
     bonusUiPhase = bonusConsonantCount = bonusVowelValid = 0;
     resetBonusChoiceTiming();
-    U32 round = readm(linear(c.s[DS], 0x4808), 2);
     // The assembly wraps the record index for CSVs with fewer than four rows.
     U32 slot = round % (total < 4 ? total : 4);
     copy(mem + 0x40000 + GAME_RECORDS + slot * 84, record, 84);
     writem(0x40000 + GAME_PUZZLE_COUNT, total, 4);
-    writeLog("Claimed an unseen answer in shared history for the current round.");
+    writeLog(noHistory ? "Selected a puzzle for the current round type."
+                       : "Claimed a puzzle in shared history for the current round type.");
     // Execute the jump at entry 3 once, avoiding a repeated interception.
     cpu_step();
 }
@@ -1857,6 +1870,7 @@ extern "C" void WINAPI WinMainCRTStartup() {
     char arg[MAX_PATH], value[MAX_PATH], probePath[MAX_PATH], csvProbe[MAX_PATH],
         historyProbe[MAX_PATH], clockProbe[MAX_PATH];
     probePath[0] = csvProbe[0] = historyProbe[0] = clockProbe[0] = 0;
+    int probeRoundKind = CSV_ANY;
     char *p = GetCommandLineA();
     p = argument(p, arg);
     GetModuleFileNameA(0, gameRoot, MAX_PATH);
@@ -1888,7 +1902,14 @@ extern "C" void WINAPI WinMainCRTStartup() {
             noHistory = true;
         else if (lstrcmpA(arg, "--new-cycle") == 0)
             allowNewCycle = true;
-        else if (lstrcmpA(arg, "--bonus-clock-probe") == 0) {
+        else if (lstrcmpA(arg, "--stop-on-exhaustion") == 0)
+            allowNewCycle = false;
+        else if (lstrcmpA(arg, "--round-kind") == 0) {
+            p = argument(p, value);
+            probeRoundKind = lstrcmpA(value, "bonus") == 0     ? CSV_BONUS
+                             : lstrcmpA(value, "regular") == 0 ? CSV_REGULAR
+                                                               : CSV_ANY;
+        } else if (lstrcmpA(arg, "--bonus-clock-probe") == 0) {
             p = argument(p, clockProbe);
             headless = true;
         } else if (lstrcmpA(arg, "--history-probe") == 0) {
@@ -1925,7 +1946,7 @@ extern "C" void WINAPI WinMainCRTStartup() {
     if (csvProbe[0]) {
         U8 result[340];
         U32 count;
-        bool ok = loadCsvNative(csvProbe, 1987, &count, result + 4);
+        bool ok = loadCsvNative(csvProbe, 1987, &count, result + 4, 0, 0, 0, probeRoundKind);
         *(U32 *)result = count;
         saveFile(statePath, result, sizeof(result));
         ExitProcess(ok ? 0 : 1);
@@ -1942,7 +1963,8 @@ extern "C" void WINAPI WinMainCRTStartup() {
     }
     if (historyProbe[0]) {
         U8 result[88] = {0};
-        int status = historySelect(historyProbe, result + 4, (U32 *)result);
+        int status = historySelect(historyProbe, result + 4, (U32 *)result,
+                                   probeRoundKind == CSV_ANY ? CSV_REGULAR : probeRoundKind);
         saveFile(statePath, result, sizeof(result));
         ExitProcess(status);
     }
@@ -1996,7 +2018,7 @@ extern "C" void WINAPI WinMainCRTStartup() {
             }
             if (!interpretCsv && c.s[CS] == 0x4000 && c.ip == 0) {
                 nativeInitializeCsv();
-            } else if (!noHistory && c.s[CS] == 0x4000 && c.ip == 3) {
+            } else if ((!interpretCsv || !noHistory) && c.s[CS] == 0x4000 && c.ip == 3) {
                 nativeClaimRound();
             } else if (c.s[CS] == 0xf000) {
                 U8 n = (U8)(c.ip / 16);

@@ -26,6 +26,7 @@ def run(exe,folder,game=None):
     def claim(index,expected=0,new_cycle=False,source_path=None,history_path=None):
         output=folder/f'result-{index}.bin'
         command=[str(exe),'--history-probe',str(source_path or source),'--history',str(history_path or history),'--state',str(output)]
+        if expected==2:command.append('--stop-on-exhaustion')
         if new_cycle:command.append('--new-cycle')
         result=subprocess.run(command,timeout=20)
         assert result.returncode==expected,(index,result.returncode,expected)
@@ -49,12 +50,14 @@ def run(exe,folder,game=None):
     if dated_history.exists():dated_history.unlink()
     dated.write_bytes(rows_text([('FIRST DATED ANSWER','THING','9/26/1984'),('SECOND DATED ANSWER','THING','2015-01-01')],('PUZZLE','CATEGORY','DATE')))
     first_dated=claim('dated-one',source_path=dated,history_path=dated_history)
-    assert struct.unpack_from('<H',first_dated,84)[0]==1984
+    first_answer=b' '.join(first_dated[4:56].split()).decode()
+    assert struct.unpack_from('<H',first_dated,84)[0]=={'FIRST DATED ANSWER':1984,'SECOND DATED ANSWER':2015}[first_answer]
     dated.write_bytes(rows_text([('FIRST DATED ANSWER','RENAMED','2024'),('SECOND DATED ANSWER','THING','2015-01-01')],('PUZZLE','CATEGORY','DATE')))
     second_dated=claim('dated-two',source_path=dated,history_path=dated_history)
-    assert struct.unpack_from('<H',second_dated,84)[0]==2015
+    second_answer=b' '.join(second_dated[4:56].split()).decode()
+    assert struct.unpack_from('<H',second_dated,84)[0]=={'FIRST DATED ANSWER':2024,'SECOND DATED ANSWER':2015}[second_answer]
     claim('dated-exhausted',2,source_path=dated,history_path=dated_history)
-    assert entries(dated_history)==['FIRST DATED ANSWER','SECOND DATED ANSWER']
+    assert set(entries(dated_history))=={'FIRST DATED ANSWER','SECOND DATED ANSWER'}
     print('PASS: claimed dates stay with their answers; changing dates does not revive seen answers.',flush=True)
     # Independent processes (representing any player/installation) serialize the
     # entire selection-and-claim operation and cannot choose the same answer.
