@@ -68,3 +68,7 @@ The automated checks cover the scripted scenarios, not a complete human-played g
 ## Version 1.0.1 release
 
 The complete source and Windows suites passed, including 14 solve-entry cases with the reported phrase, all 24 human strengths and 126 wheel paths. The final live selector cycle measured 1,264 ms and retained every bar level; this was later identified as slower than the actual original 64 Hz clock and corrected in version 1.0.2. Release.ps1 extracted and tested the exact 1.0.1 download with its full CSV, artwork, empty champion list and matching manifest hashes. No personal champion records or puzzle history are packaged.
+
+## Version 1.0.2 release
+
+The full source/native suites and extracted-package checks passed. Comparative gameplay recorded a 717 ms original-clock cycle and a 361 ms corrected cycle (1.99x faster), after an initial 717/359 ms comparison (2.00x). Both traces verified the actual 48D3h timer divisor, all 24 levels and both endpoints. The Windows strength test also completed a negative-phase spin (-6, 78 animation steps) through the safe extended range. This corrects the 1.0.1 selector regression without changing the first-tile solve fix or human power limits.
