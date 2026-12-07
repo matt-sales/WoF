@@ -64,3 +64,7 @@ A separate DOSBox capture exercised the native draw routine on front-facing fram
 ## Limits
 
 The automated checks cover the scripted scenarios, not a complete human-played game, every scoring/prize path or all DOS environments. Loading time depends on CSV size, emulation core and host. With the tested dynamic core at 200,000 cycles, the installed CSV's standby scan was about 0.22 seconds and a 100,000-row synthetic CSV about 2 seconds; scripted test runtimes also include intentional key delays.
+
+## Version 1.0.1 release
+
+The complete source and Windows suites passed, including 14 solve-entry cases with the reported phrase, all 24 human strengths and 126 wheel paths. The final live selector cycle measured 1,264 ms and retained every bar level. Release.ps1 extracted and tested the exact 1.0.1 download with its full CSV, artwork, empty champion list and matching manifest hashes. No personal champion records or puzzle history are packaged.
