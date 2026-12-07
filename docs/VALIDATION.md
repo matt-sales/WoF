@@ -22,6 +22,7 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 - Sixteen live bonus UI states verify large RSTLNE on the left, accepted consonants/vowel on the right, alphabet gaps, free/duplicate rejection, Backspace for both selectors, and removal of the panels before timed solving. The bonus scenario exercises actual Win32 painting and captures the new layout.
 - 1,295 bonus selection clock fixtures cover 30/10-second boundaries, partial and complete choices, distinct random consonants, vowels excluding E, preservation of accepted letters, stale input clearing and 32-bit clock wrap.
 - Two real-time bonus scenarios reach solving after both deadlines: no input fills three consonants and one vowel; a partial CD selection keeps CD and fills one consonant and one vowel. Measured phase durations were about 30.01 and 10.02 seconds. The manual bonus scenario checks the visible initial 30/10 counters and completes without automatic choices.
+- The updated local 22,221-row collection validates 20,412 playable rows: 17,131 regular and 3,281 BR. The remaining 1,528 ignored rows and 281 excluded rows stay in the CSV. The installed executable's reservoir records match the reference boards/categories/dates/types, and actual regular/bonus launches load the appropriate pool and decade from the updated file. The validated new-puzzles.csv was copied to the active PUZZLES.CSV with the previous file backed up.
 - Default-path startup created the Common AppData application directory and exited normally without claiming a puzzle.
 - A real Win32 hidden window drawing hundreds of completed, double-buffered GDI frames and opening the WinMM audio stream during the strength scenario. Native RGB screenshots were inspected.
 - The game requested CGA color-select 10h. Every converted pixel matched its source CGA pixels with black/bright green/red/yellow; a readback of the actual GDI backing bitmap also contained exactly those four colors. The visible window is updated in one final copy after drawing, avoiding the previous black-clear flash.
@@ -47,7 +48,7 @@ The default build also runs four DOSBox Staging scenarios:
 3. Reveal RSTLNE, reject free/duplicate choices, accept CDM plus A, and verify hidden-letter counts and cleanup.
 4. Use F1 to enter strength selection, observe oscillation, verify the opaque panel hides the puzzle, lock strength, restore the board, and complete the original wheel animation and award path.
 
-The installed puzzle snapshot validated 6,259 playable regular puzzles and 1,338 playable BR puzzles. It previously validated 9,190 input rows: 7,597 playable puzzles in 57 categories, 73 board/word-fit exclusions and 1,520 ignored rows. The personal puzzle collection is not included in this repository.
+The earlier puzzle snapshot validated 6,259 playable regular puzzles and 1,338 playable BR puzzles from 9,190 input rows: 7,597 playable puzzles in 57 categories, 73 board/word-fit exclusions and 1,520 ignored rows. The personal puzzle collection is not included in this repository.
 
 ## Sprite correction
 
