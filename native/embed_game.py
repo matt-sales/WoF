@@ -16,6 +16,20 @@ if header>len(data) or len(data)<0x30000:
 if data[header+0xf7:header+0xfd]!=bytes.fromhex('a10848a3e67c'):
     p.error('unsupported round-start instruction site at 00F7h')
 
+# Scoreboard borders, names, CPU markers, round/total cash and free-spin counters.
+# All sites must still be ADD AX,base; PUSH AX so host remapping is bounded.
+row_sites = {0x0a84:0x93,0x0a9f:0x9a,0x0aee:0x93,0x0b5b:0x9a,
+ 0x179b:0x92,0x17c2:0x93,0x17dd:0x9a,0x181f:0x9a,0x184c:0x92,
+ 0x1873:0x93,0x1899:0x92,0x18c0:0x93,0x192c:0x9a,0x19a5:0x9a,
+ 0x19e2:0x93,0x1a14:0x9a,0x1bce:0x93,0x1be9:0x9a,0x1c29:0x9a,
+ 0x3476:0x93,0x3491:0x9a,0x34c1:0x93}
+for site,base in row_sites.items():
+    if data[header+site-3:header+site+1] != bytes([5,base,0,0x50]):
+        p.error(f'unsupported scoreboard coordinate at {site:04X}h')
+
+if data[header+0x137:header+0x142] != bytes.fromhex('ff06e67c833ee67c027e06'):
+    p.error('unsupported next-player instruction site at 0137h')
+
 a.output.parent.mkdir(parents=True,exist_ok=True)
 listing=a.executable.with_suffix('.extension.lst').read_text()
 symbols={}

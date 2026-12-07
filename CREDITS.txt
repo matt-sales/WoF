@@ -1,0 +1,13 @@
+Wheel of Fortune for Windows
+
+Based on the 1987 ShareData Wheel of Fortune game. Original game code and
+artwork are preserved through a native Windows compatibility engine.
+Puzzle collection supplied by the project owner, from Buy a Vowel's
+Wheel of Fortune compendium: https://buyavowel.boards.net/page/compendium1
+
+The native bitmap font derives from Daniel Hepper's public-domain font8x8:
+https://github.com/dhepper/font8x8
+The font is based on public-domain IBM VGA fonts. See native/font8x8_basic.h
+in the source repository for its retained attribution.
+
+Build process and source: https://github.com/mysteriouskangaroo/WoF

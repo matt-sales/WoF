@@ -2,7 +2,13 @@
 
 A standalone Windows engine for the 1987 ShareData Wheel of Fortune game, preserving its original screens, artwork and gameplay. Run `wof.exe` directly or use `Play.bat`. DOSBox is no longer the maintained playing environment.
 
-The original game executable and graphics are required for a local build and are not included in this repository. Personal puzzle collections and generated executables are also excluded.
+## Download and play
+
+[**Download the complete Windows game (ZIP)**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.0-Windows.zip)
+
+Extract the ZIP into a writable folder and run `WheelOfFortune/wof.exe`. Everything needed to play is bundled; no DOSBox or developer tools are required. See [release downloads and upgrade instructions](releases/README.md).
+
+This repository contains the development source. Loose original game files, personal collections and build outputs stay private; the player ZIP under `releases/` intentionally bundles the runtime assets and current puzzle collection, with a fresh champion list and no shared puzzle history.
 
 - Read up to 100,000 playable puzzles directly from an editable CSV.
 - Accept custom categories, with display limits that protect the original screen layout.
@@ -10,7 +16,7 @@ The original game executable and graphics are required for a local build and are
 - Share seen-answer history across players and Windows accounts on the same computer.
 - Reserve BR puzzles for bonus rounds, fall back to regular puzzles when needed, and automatically start another history cycle after all answers have been used.
 - Give RSTLNE in the bonus round, followed by three other consonants and one other vowel. From the start of Vanna's free-letter reveal, large panels show the given letters on the left and your choices on the right; used letters disappear from the alphabet. Choose consonants within 30 seconds and the vowel within 10 seconds; at the deadline the game keeps your choices and randomly fills any empty slots.
-- Shuffle which contestant starts each regular round for every new game, including returning champions; each contestant starts one round.
+- Shuffle the vertical order of the player names for each new game, including returning champions. Names, scores and turn highlighting move together. The top row starts round 1, the middle row starts round 2, and the bottom row starts round 3; subsequent turns follow the displayed row order.
 - Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins. The wheel animation runs about 25% faster for human and computer spins.
 - Ignore letters already called in the current puzzle during solve entry, while allowing repeated missing letters and normal editing.
 - Run Vanna's walking, letter turns and return walk at twice the original speed.
@@ -70,16 +76,16 @@ Install:
 
 The build host is a modern Windows development machine. These developer tools are not needed on a playing computer. DOSBox is not needed for the maintained Windows build or tests.
 
-Supply an untouched original EXEPACK `MENU.EXE`, the five original data files, and your CSV. By default the original executable is read from `GameRoot\backup-before-expanded-puzzles\menu.exe`; pass `-OriginalExe` for another location. An already patched executable cannot be used as the original. Keep originals backed up.
+Supply an untouched original EXEPACK `MENU.EXE`, the five original data files, and your CSV. Place the untouched executable at `local/original-game/menu.exe`, or pass `-OriginalExe` for another location. Older installations can still use `GameRoot\backup-before-expanded-puzzles\menu.exe` as a fallback. An already patched executable cannot be used as the original. Keep originals backed up.
 
 ```powershell
 python -m pip install -r .\upgrade\requirements-test.txt
 .\Build.ps1 -GameRoot 'C:\games\Wheel_Of_Fortune' -Nasm 'C:\tools\nasm.exe'
 ```
 
-This rebuilds the patched game image from the original and assembly source, embeds it into the Windows host, audits the executable, then runs the native CPU, CSV, history and gameplay checks. The output is `native/build/wof.exe`. Add `-Install` to install the validated executable and Windows launcher beside the game data, preserving previous launcher/executable/documentation files in a timestamped backup. The CSV, graphics and shared history are preserved.
+This rebuilds the patched game image from the original and assembly source, embeds it into the Windows host, audits the executable, then runs the native CPU, CSV, history and gameplay checks. The output is `native/build/wof.exe`. Add `-Install` to install the validated executable and Windows launcher beside the game data, preserving previous launcher/executable/documentation files in `local/install-backups/`. The CSV, graphics and shared history are preserved.
 
-For the existing local installation, NASM can also be found at `GameRoot\upgrade\nasm.exe`. Pass `-VcVars 'C:\path\VC\Auxiliary\Build\vcvars32.bat'` if Visual Studio discovery through `vswhere.exe` is unavailable.
+NASM is also discovered at `local/tools/nasm.exe`, then at the old `GameRoot\upgrade\nasm.exe` location. Pass `-VcVars 'C:\path\VC\Auxiliary\Build\vcvars32.bat'` if Visual Studio discovery through `vswhere.exe` is unavailable.
 
 To rebuild only the Windows host from an already built local game image and its matching `.extension.lst` NASM listing:
 
@@ -106,4 +112,23 @@ The maintained build uses the assembly as part of this Windows engine. Older DOS
 
 The compiler produces a **32-bit PE32 Windows executable** with a Windows 5.01 subsystem target, legacy Windows API imports, and no modern CRT dependency. The compatibility target is **XP SP3, 7, 8, 10 and 11**, including WOW64 on 64-bit Windows. Runtime checks have been performed on **Windows 11 Pro only**. XP, 7, 8 and 10 compatibility remains unverified; the executable audit alone cannot establish it.
 
-See [native design and build notes](docs/NATIVE_DESIGN.md) and [validation results and limits](docs/VALIDATION.md). The BIOS-style font uses Daniel Hepper's public-domain [font8x8](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h), retaining its attribution. Original game artwork remains locally supplied.
+See [native design and build notes](docs/NATIVE_DESIGN.md) and [validation results and limits](docs/VALIDATION.md). The BIOS-style font uses Daniel Hepper's public-domain [font8x8](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h), retaining its attribution. The player ZIP includes the runtime artwork; local builds use your supplied original assets.
+
+## Project layout and releases
+
+- `native/`: Windows host, execution core, build and validation tools.
+- `upgrade/`: maintained assembly patches and reconstruction tools; older DOS test tools remain as development references.
+- `docs/`: design, process and validation details.
+- `releases/`: complete player ZIP, file manifest, checksum and download instructions.
+- `local/` (ignored): private original executable/data, tools, archived installation backups and release staging.
+
+Set the semantic version in `VERSION`, then create a player download:
+
+```powershell
+.\Release.ps1 -GameRoot 'C:\games\Wheel_Of_Fortune' -Nasm 'C:\tools\nasm.exe'
+# Add -Install to update this local playing installation after validation.
+```
+
+`Release.ps1` rebuilds and runs all source/native checks, stages only the runtime files, creates an empty `clist.dat`, writes a file manifest, compresses one `WheelOfFortune` folder and tests the exact extracted ZIP before replacing the release artifact. It includes the current CSV unchanged. No personal champions, machine-wide history, logs, developer dependencies, original DOS `menu.exe` or backup folders enter the download. Existing ZIPs remain recoverable in private staging when rebuilding the same version.
+
+The installed playing folder uses `INSTALL.txt`/`README.txt`; this README and build documentation live in the development repository. Old DOS launchers and tools from the local installation are archived under `local/legacy-installation/`. Earlier recoverable backups remain under the playing folder's `dev/` directory. The original executable needed for repeatable builds is retained privately under `local/original-game/`.

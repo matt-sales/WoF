@@ -13,7 +13,10 @@ $GameRoot = (Resolve-Path -LiteralPath $GameRoot).Path
 $buildRoot = Join-Path $upgradeRoot 'build'
 $csvPath = Join-Path $GameRoot 'PUZZLES.CSV'
 if (-not $OriginalExe) {
-    $OriginalExe = Join-Path $GameRoot 'backup-before-expanded-puzzles\menu.exe'
+    $OriginalExe = Join-Path (Split-Path -Parent $upgradeRoot) 'local\original-game\menu.exe'
+    if (-not (Test-Path -LiteralPath $OriginalExe)) {
+        $OriginalExe = Join-Path $GameRoot 'backup-before-expanded-puzzles\menu.exe'
+    }
 }
 $OriginalExe = (Resolve-Path -LiteralPath $OriginalExe).Path
 function Resolve-BuildTool {
@@ -24,7 +27,9 @@ function Resolve-BuildTool {
     if ($command) { return $command.Source }
     throw "Cannot find $CommandName. Supply its path explicitly."
 }
-$assemblerPath = Resolve-BuildTool $Nasm (Join-Path $GameRoot 'upgrade\nasm.exe') 'nasm'
+$localNasm = Join-Path (Split-Path -Parent $upgradeRoot) 'local\tools\nasm.exe'
+if (-not (Test-Path -LiteralPath $localNasm)) { $localNasm = Join-Path $GameRoot 'upgrade\nasm.exe' }
+$assemblerPath = Resolve-BuildTool $Nasm $localNasm 'nasm'
 if (-not $SkipDosBox) {
     $dosboxPath = Resolve-BuildTool $DosBox (Join-Path $GameRoot 'upgrade\dosbox\dosbox.exe') 'dosbox'
 }

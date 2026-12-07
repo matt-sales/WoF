@@ -4,13 +4,13 @@ The maintained target is `wof.exe`, a Windows application with the DOS game's ap
 
 ## Reconstruction and build chain
 
-1. `upgrade/build_patch.py` reads the locally supplied, untouched EXEPACK executable, unpacks it, checks expected original instructions, and patches a separate image. It assembles `database.asm`, `bonus.inc`, `strength.inc` and the hook bridges with NASM. Original game logic and artwork are locally supplied; no original executable or personal CSV is committed.
+1. `upgrade/build_patch.py` reads the locally supplied, untouched EXEPACK executable, unpacks it, checks expected original instructions, and patches a separate image. It assembles `database.asm`, `bonus.inc`, `strength.inc` and the hook bridges with NASM. Original game logic and artwork are locally supplied; no loose original executable or personal CSV is committed; the player ZIP intentionally bundles its executable, runtime assets and CSV.
 2. The assembled image retains its MZ relocation table and extends the original code with CSV loading, bonus rules and spin-strength controls. Its 21 Unicorn checks execute the actual assembled routines. The Windows build uses `-SkipDosBox -NoInstall` for this intermediate stage.
 3. `native/embed_game.py` reads that exact patched executable and its matching NASM listing. It generates the local `game_image.h`, deriving private extension offsets from symbols rather than duplicating fixed offsets in C++.
 4. `native/Build.ps1` invokes the Visual Studio x86 environment and builds the Win32 host. `verify_pe.py` checks x86 PE32, GUI subsystem 5.01, OS version, DLL dependencies and an explicit legacy-API import allowlist.
 5. `native/Test.ps1` runs execution-core comparisons, DOS heap fixtures, CSV fixtures, transactional history tests and original-game integration scenarios. The root `Build.ps1` orchestrates all stages; `-Install` deploys only after they pass and preserves previous installed files.
 
-Dependencies and exact commands are in [README](../README.md). The tested development tools were Python 3.13.2, NASM 2.16.03, Unicorn 2.1.4, Visual Studio 2022 Build Tools 17.13.5 / MSVC 14.43, and Windows SDK 10.0.22621.0. The compiler's x86 inline assembly is used for small arithmetic and floating-point conversion helpers. Generated executables, embedded headers, screenshots, memory dumps, reports and local archives stay out of Git.
+Dependencies and exact commands are in [README](../README.md). The tested development tools were Python 3.13.2, NASM 2.16.03, Unicorn 2.1.4, Visual Studio 2022 Build Tools 17.13.5 / MSVC 14.43, and Windows SDK 10.0.22621.0. The compiler's x86 inline assembly is used for small arithmetic and floating-point conversion helpers. Loose generated executables, embedded headers, screenshots, memory dumps, reports and private archives stay out of Git. Only the validated player download and its manifest/checksum under releases/ are versioned.
 
 ## Execution and presentation
 
@@ -46,7 +46,7 @@ History read/write errors and malformed records fail closed with a diagnostic. O
 
 `--headless`, `--hidden-window`, `--timeout`, `--script`, `--state`, `--memory` and `--capture` are diagnostics. `--scenario` enables test-only in-memory control flow to reach bounded round, bonus and strength checkpoints. These changes never alter the embedded image or game files on disk. Normal launches do not enable test timeouts or scenario changes.
 
-`--cpu-probe`, `--csv-probe`, `--history-probe`, `--bonus-clock-probe` and `--starter-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).
+`--cpu-probe`, `--csv-probe`, `--history-probe`, `--bonus-clock-probe` and `--name-order-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).
 
 ## Vanna animation timing
 
@@ -64,13 +64,13 @@ The parser reports unseen counts across both pools as well as total regular rows
 
 `native/test_rounds.py` checks BR preference, seen-BR fallback, no-BR/missing-type fallback, header normalization, regular repeats with BR reservations intact, automatic retained cycles, concurrent pool claims/rollover, randomized small pools, and a real normal-to-bonus launch with history enabled. The regular and bonus graphics scenarios also use mixed-type CSVs.
 
-## Randomized round starters
+## Randomized scoreboard rows
 
-The original regular-round prefix reads the round number at 00F7h and stores it as the active contestant at 00FAh, giving seats 0, 1 and 2 the three opening turns in fixed order. The Windows host now applies a Fisher-Yates permutation before that store. Round zero creates a fresh three-contestant order using native time, process ID and BIOS ticks; rounds one and two use its remaining entries. Every contestant starts one regular round, and all three have an equal chance to open the game. The ordinary clockwise turn progression continues from the selected contestant.
+Every new game shuffles who occupies the three displayed rows at the common new-player/returning-champion entry (00ABh). The Fisher-Yates mapping is indexed by logical identity and stays stable for that game's rounds. The original positional opening order is preserved: top row starts round 1, middle starts round 2, bottom starts round 3. Turn progression follows top/middle/bottom, wrapping to top. The host translates the opening row to its occupant at 00FAh and translates the original increment at 013Bh. Human/computer roles, accounts, scores and the bonus winner remain attached to their logical identities.
 
-Both new-player setup and the returning-champion branch join the same round prefix, so the champion receives no preference. Player names, seat colors, accounts, totals and human/computer roles stay indexed by their existing seats; only the active-player value changes. The bonus still belongs to the original game's winner. `embed_game.py` verifies the six original instruction bytes at the hook before building.
+The host remaps only the completed Y coordinate at 22 verified scoreboard drawing sites, immediately before PUSH AX. These cover borders, names, computer markers, highlighting, round and total scores, and free-spin counters. CX still identifies the original player for subsequent data addressing. Registers other than the drawing/opening AX and the original instruction flags are preserved; the next-turn mapping changes only the active identity. Build checks protect the original coordinate and turn instruction sequences.
 
-`--starter-seed` is a deterministic diagnostic override; normal launches shuffle afresh. `--starter-probe` executes the original new/returning game branches and round-start instructions with only setup/graphics/compiler-allocation services stubbed. Its 3,090 cases cover both branches, all human-player counts, all six permutations, one opening per contestant, and unchanged identity/role data. Three scripted game launches verify that contestants 1, 2 and 3 can each take the first turn. Other scripted gameplay checks use a fixed seed to keep their inputs reproducible.
+`--name-order-seed` provides reproducible diagnostics. `--name-order-probe` checks 3,090 new/champion and human-count fixtures, all six name permutations, all three positional round openings, top/middle/bottom turn progression and wrap, every mapped coordinate, register/flag preservation and unchanged identity data. Three actual game openings always start the top displayed contestant while placing the human name at each possible vertical position; the human name glyphs match across those rows.
 
 ## Puzzle decade label
 

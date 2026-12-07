@@ -137,7 +137,7 @@ def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     script=folder/'input.txt';script.write_text(''.join(f'{500+n*500} {key}\n' for n,key in enumerate(SETUP+list(extra))))
     result_path=folder/'state.txt'
     for path in folder.glob('state.txt.*'):path.unlink()
-    command=[str(exe),'--hidden-window' if window else '--headless','--no-history','--scenario',scenario,'--game',str(folder),'--timeout','90000','--starter-seed','0','--script',str(script),'--state',str(result_path),'--memory',str(folder/'memory.bin'),'--capture',str(folder/'SNAP2.BIN')]
+    command=[str(exe),'--hidden-window' if window else '--headless','--no-history','--scenario',scenario,'--game',str(folder),'--timeout','90000','--name-order-seed','0','--script',str(script),'--state',str(result_path),'--memory',str(folder/'memory.bin'),'--capture',str(folder/'SNAP2.BIN')]
     subprocess.run(command,check=True,timeout=100)
     state=dict(line.split('=',1) for line in result_path.read_text().splitlines())
     assert state['fault']=='0' and state['mode']=='4',state

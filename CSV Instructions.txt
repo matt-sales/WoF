@@ -51,16 +51,12 @@ playable answers have been seen, the game automatically starts a new cycle
 and keeps old records.
 Back up the history file separately if you want to preserve which answers were used.
 
-Check Puzzles.bat is optional. It creates reports without compiling data:
-upgrade/PUZZLES.excluded.csv lists rows that cannot be used.
-upgrade/CATEGORIES.csv lists full category names and their display labels.
+For optional detailed CSV reports, developers can run upgrade/check_puzzles.py
+from the source repository. Playing does not require Python or any conversion.
+See https://github.com/mysteriouskangaroo/WoF for build instructions and tests.
 
 The bonus gives RSTLNE free, then asks for three other consonants and one other
-vowel. Keep your original game files backed up before applying patches.
-
-Start with PUZZLES.example.csv or supply your own puzzle collection.
-Future edits belong in PUZZLES.CSV. See README.md for build instructions and
-docs/VALIDATION.md for the test coverage and its limits.
+vowel. Future puzzle edits belong in PUZZLES.CSV.
 
 SPIN STRENGTH
 Press F1 to choose SPIN, then F1 again to stop the rising/falling strength bar.

@@ -30,3 +30,8 @@ wof-native.log
 # Shared player history and local validation data.
 *.hst
 *.HST
+
+# Private build inputs, archived installations and release staging.
+local/
+# Player downloads are intentionally versioned here.
+!releases/*.zip

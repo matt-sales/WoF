@@ -101,7 +101,7 @@ def run(exe,folder,game=None):
         for index in range(2):
             state=actual/f'state-{index}.txt'
             subprocess.run([str(exe),'--headless','--game',str(actual),'--history',str(shared),
-                '--scenario','round','--timeout','90000','--starter-seed','0','--script',str(script),'--state',str(state)],check=True,timeout=100)
+                '--scenario','round','--timeout','90000','--name-order-seed','0','--script',str(script),'--state',str(state)],check=True,timeout=100)
             data=dict(line.split('=',1) for line in state.read_text().splitlines())
             assert data['fault']=='0'
             claimed=entries(shared);assert len(claimed)==index+1,'Future rounds were marked seen'

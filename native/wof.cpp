@@ -36,34 +36,61 @@ static int scenario = 0;
 static bool scenarioStarted = false, freeCaptured = false, meterSeen = false;
 static U32 meterTime;
 static U16 startFrame, startSlot;
-static U8 roundStarters[3] = {0, 1, 2};
-static bool fixedStarterSeed;
-static U32 starterSeed;
-static void applyRoundStarter() {
-    U32 round = readm(0x2ef30 + 0x4808, 2);
-    if (round >= 3)
-        return; // The bonus contestant is still the game's actual winner.
-    if (!round) {
-        U32 random = (fixedStarterSeed ? starterSeed
-                                       : timeGetTime() ^ GetCurrentProcessId() ^ readm(0x46c, 4)) ^
-                     0x574f4653u;
-        if (!random)
-            random = 0x574f4631u;
-        for (int i = 0; i < 3; i++)
-            roundStarters[i] = (U8)i;
-        for (int i = 2; i > 0; i--) {
-            random ^= random << 13;
-            random ^= random >> 17;
-            random ^= random << 5;
-            U32 chosen = random % (i + 1);
-            U8 player = roundStarters[i];
-            roundStarters[i] = roundStarters[chosen];
-            roundStarters[chosen] = player;
-        }
+// Indexed by logical player: shuffle occupants, preserve displayed seat order.
+static U8 nameRows[3] = {0, 1, 2};
+static bool fixedNameSeed;
+static U32 nameSeed;
+static const U16 nameRowSites[] = {0x0a84, 0x0a9f, 0x0aee, 0x0b5b, 0x179b, 0x17c2, 0x17dd, 0x181f,
+                                   0x184c, 0x1873, 0x1899, 0x18c0, 0x192c, 0x19a5, 0x19e2, 0x1a14,
+                                   0x1bce, 0x1be9, 0x1c29, 0x3476, 0x3491, 0x34c1};
+static void shuffleNameRows() {
+    U32 random =
+        (fixedNameSeed ? nameSeed : timeGetTime() ^ GetCurrentProcessId() ^ readm(0x46c, 4)) ^
+        0x574f4653u;
+    if (!random)
+        random = 0x574f4631u;
+    for (int i = 0; i < 3; i++)
+        nameRows[i] = (U8)i;
+    for (int i = 2; i > 0; i--) {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        U32 chosen = random % (i + 1);
+        U8 row = nameRows[i];
+        nameRows[i] = nameRows[chosen];
+        nameRows[chosen] = row;
     }
-    // The original MOV at 00FA stores AX as the active contestant. Keep names,
-    // colors, accounts and the human/computer index boundary in their own seats.
-    setreg(AX, roundStarters[round], 2);
+}
+static U8 playerAtRow(U32 row) {
+    for (U8 player = 0; player < 3; player++)
+        if (nameRows[player] == row)
+            return player;
+    return 0;
+}
+static void applyRoundSeat() {
+    U32 round = readm(0x2ef30 + 0x4808, 2);
+    if (round < 3)
+        setreg(AX, playerAtRow(round), 2);
+}
+static void applyNextSeat() {
+    // Preserve the requested displayed seat order after randomizing occupants.
+    // Profile identities and human/computer roles remain with their names.
+    U32 incremented = readm(0x2ef30 + 0x7ce6, 2);
+    if (incremented >= 1 && incremented <= 3)
+        writem(0x2ef30 + 0x7ce6, playerAtRow((nameRows[incremented - 1] + 1) % 3), 2);
+}
+static void applyNameRow() {
+    // These verified sites follow ADD AX,base and precede PUSH AX. CX still
+    // contains the logical player and is later reused for the name pointer.
+    // Change only the completed drawing coordinate; preserve CX and flags.
+    for (unsigned i = 0; i < sizeof(nameRowSites) / sizeof(nameRowSites[0]); i++) {
+        if (c.ip != nameRowSites[i])
+            continue;
+        U32 base = readm(0x10000 + c.ip - 2, 2), y = reg(AX, 2);
+        if (y >= base && y <= base + 20 && (y - base) % 10 == 0)
+            setreg(AX, base + nameRows[(y - base) / 10] * 10, 2);
+        return;
+    }
 }
 
 static U8 meterTrace[256];
@@ -1819,12 +1846,11 @@ static void saveState() {
         "frames=%u\r\npresent_frames=%u\r\naudio=%u\r\npalette=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%"
         "s\r\ncategory=%s\r\nbonus_phase=%u\r\nchoice_timeouts=%u\r\n"
         "auto_consonants=%u\r\nauto_vowels=%u\r\nconsonant_ms=%u\r\nvowel_ms=%u\r\ndecade=%s\r\n"
-        "starters=%u,%u,%u\r\n",
+        "name_rows=%u,%u,%u\r\n",
         exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
         keyHead, steps, paintCount, presentCount, audio ? 1 : 0, cgaColorSelect, c.s[CS], c.ip,
         board, category, bonusUiPhase, bonusChoiceTimeouts, bonusAutoConsonants, bonusAutoVowels,
-        bonusConsonantMs, bonusVowelMs, decade, roundStarters[0], roundStarters[1],
-        roundStarters[2]);
+        bonusConsonantMs, bonusVowelMs, decade, nameRows[0], nameRows[1], nameRows[2]);
     saveFile(statePath, text, length(text));
     saveFile(capturePath, mem + 0xb8000, 16384);
     saveFile(memoryPath, mem, sizeof(mem));
@@ -1927,7 +1953,7 @@ static void bonusClockProbe(const char *input, const char *output) {
     saveFile(output, result, 8 + count * 40);
     ExitProcess(0);
 }
-static void starterProbe(const char *input, const char *output) {
+static void nameOrderProbe(const char *input, const char *output) {
     U8 *source = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x80000);
     U32 size = 0;
     if (!source || !loadFile(input, source, 0x80000, &size) || size < 8 ||
@@ -1942,7 +1968,7 @@ static void starterProbe(const char *input, const char *output) {
     copy(result, "STRO", 4);
     *(U32 *)(result + 4) = count;
     loadGame();
-    fixedStarterSeed = true;
+    fixedNameSeed = true;
     const U32 ds = 0x2ef30;
     for (U32 n = 0; n < count; n++) {
         U32 *f = (U32 *)(source + 8 + n * 12), *out = (U32 *)(result + 8 + n * 24);
@@ -1955,7 +1981,7 @@ static void starterProbe(const char *input, const char *output) {
         c.r[SP] = 0xff00;
         c.ip = 0x0043;
         c.flags = IFL | 2;
-        starterSeed = f[0];
+        nameSeed = f[0];
         writem(ds + 0x6a16, f[1], 2);
         writem(ds + 0x4804, f[2], 2);
         writem(ds + 0x4808, 2, 2);
@@ -1968,6 +1994,8 @@ static void starterProbe(const char *input, const char *output) {
         // prefix. Skip only setup/graphics services and the compiler alloca.
         U32 setupCalls = 0, steps = 0;
         while (c.ip != 0x00fa && steps++ < 256) {
+            if (c.ip == 0x00ab)
+                shuffleNameRows();
             if (c.ip == 0x976e) {
                 U16 target = (U16)pop(2);
                 setreg(SP, reg(SP, 2) - reg(AX, 2), 2);
@@ -1987,14 +2015,43 @@ static void starterProbe(const char *input, const char *output) {
         for (U32 round = 0; round < 3; round++) {
             writem(ds + 0x4808, round, 2);
             c.ip = 0x00f7;
-            cpu_step(); // MOV AX,round, followed by the production hook.
+            cpu_step(); // Keep the original opening row, looking up its shuffled occupant.
             Cpu before = c;
-            applyRoundStarter();
+            applyRoundSeat();
             for (int r = 1; r < 8; r++)
                 preserved &= c.r[r] == before.r[r];
             preserved &= c.flags == before.flags && c.ip == before.ip;
             cpu_step(); // The original MOV [active player],AX.
-            out[0] |= readm(ds + 0x7ce6, 2) << (round * 8);
+            preserved &= nameRows[readm(ds + 0x7ce6, 2)] == round;
+            out[0] |= nameRows[round] << (round * 8);
+        }
+        for (U32 player = 0; player < 3; player++) {
+            writem(ds + 0x7ce6, player, 2);
+            c.ip = 0x0137;
+            cpu_step(); // Original INC [active player].
+            Cpu before = c;
+            applyNextSeat();
+            preserved &= nameRows[readm(ds + 0x7ce6, 2)] == (nameRows[player] + 1) % 3;
+            for (int r = 0; r < 8; r++)
+                preserved &= c.r[r] == before.r[r];
+            preserved &= c.flags == before.flags && c.ip == before.ip;
+            cpu_step();
+            cpu_step();
+            preserved &= c.ip == 0x0148;
+        }
+        for (unsigned site = 0; site < sizeof(nameRowSites) / sizeof(nameRowSites[0]); site++) {
+            c.ip = nameRowSites[site];
+            U32 base = readm(0x10000 + c.ip - 2, 2);
+            for (U32 player = 0; player < 3; player++) {
+                setreg(AX, base + player * 10, 2);
+                setreg(CX, player, 2);
+                Cpu before = c;
+                applyNameRow();
+                preserved &= reg(AX, 2) == base + nameRows[player] * 10;
+                for (int r = 1; r < 8; r++)
+                    preserved &= c.r[r] == before.r[r];
+                preserved &= c.flags == before.flags && c.ip == before.ip;
+            }
         }
         for (int i = 0; i < 33; i++)
             preserved &= mem[ds + 0x7cc4 + i] == identities[i];
@@ -2011,8 +2068,8 @@ static void starterProbe(const char *input, const char *output) {
 }
 extern "C" void WINAPI WinMainCRTStartup() {
     char arg[MAX_PATH], value[MAX_PATH], probePath[MAX_PATH], csvProbe[MAX_PATH],
-        historyProbe[MAX_PATH], clockProbe[MAX_PATH], starterProbePath[MAX_PATH];
-    probePath[0] = csvProbe[0] = historyProbe[0] = clockProbe[0] = starterProbePath[0] = 0;
+        historyProbe[MAX_PATH], clockProbe[MAX_PATH], nameProbePath[MAX_PATH];
+    probePath[0] = csvProbe[0] = historyProbe[0] = clockProbe[0] = nameProbePath[0] = 0;
     int probeRoundKind = CSV_ANY;
     char *p = GetCommandLineA();
     p = argument(p, arg);
@@ -2053,12 +2110,12 @@ extern "C" void WINAPI WinMainCRTStartup() {
             probeRoundKind = lstrcmpA(value, "bonus") == 0     ? CSV_BONUS
                              : lstrcmpA(value, "regular") == 0 ? CSV_REGULAR
                                                                : CSV_ANY;
-        } else if (lstrcmpA(arg, "--starter-seed") == 0) {
+        } else if (lstrcmpA(arg, "--name-order-seed") == 0) {
             p = argument(p, value);
-            starterSeed = decimal(value);
-            fixedStarterSeed = true;
-        } else if (lstrcmpA(arg, "--starter-probe") == 0) {
-            p = argument(p, starterProbePath);
+            nameSeed = decimal(value);
+            fixedNameSeed = true;
+        } else if (lstrcmpA(arg, "--name-order-probe") == 0) {
+            p = argument(p, nameProbePath);
             headless = true;
         } else if (lstrcmpA(arg, "--bonus-clock-probe") == 0) {
             p = argument(p, clockProbe);
@@ -2092,8 +2149,8 @@ extern "C" void WINAPI WinMainCRTStartup() {
             testMode = true;
         }
     }
-    if (starterProbePath[0])
-        starterProbe(starterProbePath, statePath);
+    if (nameProbePath[0])
+        nameOrderProbe(nameProbePath, statePath);
     if (clockProbe[0])
         bonusClockProbe(clockProbe, statePath);
     if (csvProbe[0]) {
@@ -2134,8 +2191,16 @@ extern "C" void WINAPI WinMainCRTStartup() {
     startTime = frameTime = lastUpdate = timeGetTime();
     while (!stopped) {
         for (int i = 0; i < 20000 && !stopped; i++) {
-            if (c.s[CS] == 0x1000 && c.ip == 0x00fa)
-                applyRoundStarter();
+            if (c.s[CS] == 0x1000) {
+                if (c.ip == 0x00ab)
+                    shuffleNameRows(); // Common new-game/champion entry, before drawing.
+                else if (c.ip == 0x00fa)
+                    applyRoundSeat(); // Top starts round 1, middle round 2, bottom round 3.
+                else if (c.ip == 0x013b)
+                    applyNextSeat(); // Keep the original displayed seat order.
+                else if (c.ip >= 0x0a84 && c.ip <= 0x34c1)
+                    applyNameRow();
+            }
             if (scenario == 5 && c.s[CS] == 0x1000 && c.ip == 0x0103) {
                 scenarioPoll();
                 if (stopped)

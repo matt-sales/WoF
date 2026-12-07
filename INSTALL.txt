@@ -1,0 +1,28 @@
+WHEEL OF FORTUNE FOR WINDOWS
+
+1. Extract the whole ZIP into a writable folder, such as C:\Games\WoF.
+2. Double-click wof.exe or Play.bat. No installer is needed.
+3. Keep all the supplied .dat files and PUZZLES.CSV beside wof.exe.
+
+Use the function keys shown on screen. When spinning, press F1 to stop
+an oscillating strength bar. The puzzle is hidden while choosing strength.
+
+Edit PUZZLES.CSV to add puzzles and categories; restart the game afterward.
+See CSV Instructions.txt for columns, bonus-round types and date handling.
+
+Seen puzzles are shared across Windows users of this computer in the
+Common AppData\WoF\PUZZLES.HST file (normally C:\ProgramData\WoF).
+Your champion records are stored in clist.dat beside the game. This download
+starts with an empty champion list. It does not include anyone's history.
+
+To upgrade an existing installation, close the game and back up its folder.
+Replace the program and artwork with the new files. Keep your clist.dat to
+preserve champions. Keep your PUZZLES.CSV if you customized it. Shared seen
+history stays in Common AppData and is not replaced by the ZIP.
+
+No DOSBox, Python, compiler, NASM or VC++ redistributable is required to play.
+The compatibility target is Windows XP SP3, 7, 8, 10 and 11. Runtime testing
+has been performed on Windows 11 only; older systems remain unverified.
+
+Project source, build instructions and updates:
+https://github.com/mysteriouskangaroo/WoF
