@@ -48,6 +48,7 @@ try {
     $env:WOF_CSV = $csvPath
     Invoke-PythonChecked -ScriptArguments @((Join-Path $upgradeRoot 'test_patch.py'))
     Invoke-PythonChecked -ScriptArguments @((Join-Path $upgradeRoot 'test_vanna.py'))
+    Invoke-PythonChecked -ScriptArguments @((Join-Path $upgradeRoot 'test_solve.py'))
 } finally {
     if ($null -eq $previousArtifacts) { Remove-Item Env:\WOF_TEST_ARTIFACTS -ErrorAction SilentlyContinue }
     else { $env:WOF_TEST_ARTIFACTS = $previousArtifacts }

@@ -98,6 +98,10 @@ def build(original_path, output_path, assembler):
     subprocess.run([str(assembler), '-f', 'bin', '-o', str(strength_path),
                     str(source_dir / 'strength_hooks.asm')], check=True)
     strength_bridge = strength_path.read_bytes()
+    solve_path = output_path.with_suffix('.solve.bin')
+    subprocess.run([str(assembler), '-f', 'bin', '-o', str(solve_path),
+                    str(source_dir / 'solve_hook.asm')], check=True)
+    solve_bridge = solve_path.read_bytes()
     image, relocations, (ip, cs, _, _, sp, ss) = unpack(original_path.read_bytes())
     if len(image) != 137120 or len(relocations) != 17:
         raise ValueError('Unsupported MENU.EXE layout')
@@ -136,6 +140,14 @@ def build(original_path, output_path, assembler):
         expected = b'\x3d' + struct.pack('<H', ticks) + b'\x7c\xf8'
         replacement = b'\x3d' + struct.pack('<H', ticks // 2) + b'\x7c\xf8'
         patch(image, address, expected.hex(), replacement)
+    # Reuse the free region immediately after the bonus bridge for a near
+    # solve-input validator. Preserve all original cursor/edit/timer handling.
+    patch(image, 0x0e9a,
+          'c1d1e0d1e003c1057a7b8946f8c746ee00008b5ef88a46fe3007ff46f8ff46ee837eee0d7cecff46f0837ef0047cc0a0',
+          solve_bridge)
+    patch(image, 0x06d2, '83 7E EE 00 74 8A',
+          b'\xe8' + struct.pack('<h', 0x0e9a - 0x06d5)
+          + b'\x72' + struct.pack('<b', 0x0662 - 0x06d7) + b'\x90')
     # Modern bonus: free RSTLNE before picking three new consonants and one
     # new vowel. E is rejected by the original five-vowel discriminator.
     patch(image, 0x21bd, 'E8 36 20', b'\xe8'+struct.pack('<h',0x0e84-0x21c0))
