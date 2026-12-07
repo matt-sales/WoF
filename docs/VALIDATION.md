@@ -6,9 +6,9 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 
 - PE32 x86 / Windows 5.01 header and explicit legacy system API import audit.
 - 1,038 deterministic instruction comparisons against Unicorn, checking registers, defined flags and memory.
-- Ten real solve-entry scenarios verify called-letter rejection without cursor advancement, normal/bonus behavior, repeated missing letters, case conversion, editing, early Enter and timeout.
+- Fourteen real solve-entry scenarios verify called-letter rejection without cursor advancement, normal/bonus behavior, repeated missing letters, case conversion, editing, early Enter and timeout. Four exact-phrase regressions verify the first tile of I'M BEGINNING TO GET THE PICTURE is reachable when hidden.
 - Twelve Vanna machine-code scenarios verify exactly half the walk/turn/return ticks with identical frames, glyph calls and final positions in both directions. A local comparison with the previous patched engine found exactly ten changed wait bytes; every other engine byte was identical.
-- Eleven assembled wheel-clock boundary cases verify the 5/4 local rate and preserved registers/flags. Ninety-eight complete wheel paths compare accelerated versus original clock calls across phases 0 through 48, both side layouts and all round-value tables, checking identical wheel frames, final slots and awards at 82.5% to 84.3% of the previous elapsed ticks. The Windows strength scenario runs the same rebuilt engine through spin completion.
+- Eleven assembled wheel-clock boundary cases verify the 5/4 local rate and preserved registers/flags. 126 complete wheel paths compare accelerated versus original clock calls across phases -14 through 48, both side layouts and all round-value tables, checking identical wheel frames, final slots and awards at 82.5% to 84.7% of the previous elapsed ticks. The Windows strength scenario runs the same rebuilt engine through spin completion.
 - Nine DOS heap fixtures cover allocation, free/reuse, grow/shrink, invalid blocks, double-free and out-of-memory behavior.
 - 56 CSV fixtures against the reference parser, including the installed collection, quoting/BOM/multiline fields, invalid input, categories and the 100,000-row boundary.
 - Optional DATE parsing covers the collection's two/four-digit slash dates and asterisk annotations, ISO dates, year-only input, reordered/missing/duplicate headers, leap years, invalid dates and metadata association during sampling. Unparseable dates retain their playable puzzles with no year.
@@ -18,6 +18,8 @@ Runtime host: Windows 11 Pro, 64-bit (10.0.26300). The native build passed:
 - 24 concurrent process claims with no repeated answers.
 - Malformed history and invalid CSV failures that preserve existing records; a 100,000-answer seen set and newly appended answers. The local complete-history filtering check took about 0.4 seconds.
 - Two normal round-loading launches sharing a history file: exactly one claim per launched round, distinct answers, no future-round claims, unchanged CSV.
+- A real Win32 strength trace retains every bar level and both endpoints, with a 1,262 ms full cycle (approximately twice the old speed).
+- All 24 human strengths execute through the original wheel loop: minimum travel remains 24 animation steps, maximum increases from 72 to 86, and the computer retains its original RNG phase and frame count. Negative startup phases clamp their delay lookup to the first entry of the original table.
 - Original-game integration scenarios for the installed CSV, a 100,000-row CSV, free RSTLNE plus three consonants/one vowel, and deterministic F1 strength selection with the opaque puzzle cover.
 - Eighteen live bonus UI states verify large RSTLNE on the left, accepted consonants/vowel on the right, alphabet gaps, free/duplicate rejection, Backspace for both selectors, and removal of the panels before timed solving. The bonus scenario exercises actual Win32 painting and captures the new layout before the first RSTLNE tile turns, during the free reveal and during selection. The free-reveal captures verify its explanatory prompt, missing RSTLNE alphabet entries and inactive selection clock.
 - 1,296 bonus selection clock fixtures cover 30/10-second boundaries, partial and complete choices, distinct random consonants, vowels excluding E, preservation of accepted letters, stale input clearing and 32-bit clock wrap.
@@ -38,7 +40,7 @@ Run `native/Test.ps1 -GameRoot <local-game-directory>` to reproduce the native c
 
 DOSBox compatibility is no longer maintained. The following records the original development checks and assembly foundation embedded into the Windows engine.
 
-The current sources reproduce the installed 217,079-byte MENU.EXE, with 25 MZ relocations. It requires a 386 or newer DOS CPU and retains the original graphics and wheel values.
+Version 1.0.1 builds a 217,111-byte intermediate MENU.EXE, with 26 MZ relocations, embedded into the Windows executable. It requires a 386 or newer DOS CPU and retains the original graphics and wheel values.
 
 ## Automated checks
 

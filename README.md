@@ -4,7 +4,7 @@ A standalone Windows engine for the 1987 ShareData Wheel of Fortune game, preser
 
 ## Download and play
 
-[**Download the complete Windows game (ZIP)**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.0-Windows.zip)
+[**Download the complete Windows game (ZIP)**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.1-Windows.zip)
 
 Extract the ZIP into a writable folder and run `WheelOfFortune/wof.exe`. Everything needed to play is bundled; no DOSBox or developer tools are required. See [release downloads and upgrade instructions](releases/README.md).
 
@@ -17,8 +17,8 @@ This repository contains the development source. Loose original game files, pers
 - Reserve BR puzzles for bonus rounds, fall back to regular puzzles when needed, and automatically start another history cycle after all answers have been used.
 - Give RSTLNE in the bonus round, followed by three other consonants and one other vowel. From the start of Vanna's free-letter reveal, large panels show the given letters on the left and your choices on the right; used letters disappear from the alphabet. Choose consonants within 30 seconds and the vowel within 10 seconds; at the deadline the game keeps your choices and randomly fills any empty slots.
 - Shuffle the vertical order of the player names for each new game, including returning champions. Names, scores and turn highlighting move together. The top row starts round 1, the middle row starts round 2, and the bottom row starts round 3; subsequent turns follow the displayed row order.
-- Choose human spin strength with an oscillating bar and F1; the puzzle is covered while choosing. Computer players retain random spins. The wheel animation runs about 25% faster for human and computer spins.
-- Ignore letters already called in the current puzzle during solve entry, while allowing repeated missing letters and normal editing.
+- Choose human spin strength with a double-speed oscillating bar and F1; the puzzle is covered while choosing. The minimum human strength is unchanged and the maximum travels about 20% farther. Computer players retain random spins. The wheel animation runs about 25% faster for human and computer spins.
+- Start solving at the first editable tile, including the top-left corner. Ignore letters already called in the current puzzle during solve entry, while allowing repeated missing letters and normal editing.
 - Run Vanna's walking, letter turns and return walk at twice the original speed.
 - Correct the detached pixel in both front-facing Vanna sprites.
 

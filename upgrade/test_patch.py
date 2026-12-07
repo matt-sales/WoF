@@ -317,7 +317,7 @@ class StrengthTests(unittest.TestCase):
             game=StrengthMachine(ticks)
             game.call(15)
             self.assertEqual(game.word('locked_strength'),level)
-            self.assertEqual(game.uc.reg_read(UC_X86_REG_AX),(24-level)*48//23)
+            self.assertEqual(game.uc.reg_read(UC_X86_REG_AX),((24-level)*62//23-14)&65535)
             self.assertFalse(game.random_calls)
             self.assertTrue(game.cover_checked)
             self.assertEqual(game.uc.reg_read(UC_X86_REG_BP),0x8000)
@@ -329,7 +329,7 @@ class StrengthTests(unittest.TestCase):
         game=StrengthMachine(23,junk=[ord('X'),13,0,0x3c],start_tick=65530)
         game.call(15)
         self.assertEqual(game.word('locked_strength'),24)
-        self.assertEqual(game.uc.reg_read(UC_X86_REG_AX),0)
+        self.assertEqual(game.uc.reg_read(UC_X86_REG_AX),(-14)&65535)
 
     def test_computer_uses_original_random_range_and_no_meter(self):
         game=StrengthMachine(computer=True)
@@ -340,10 +340,10 @@ class StrengthTests(unittest.TestCase):
         self.assertEqual(bytes(game.uc.mem_read(0xb8000,16384)),game.screen)
 
     def test_original_spin_motion_and_landing_follow_strength(self):
-        for ticks,level in [(0,1),(11,12),(23,24)]:
+        for ticks,level in [(level-1,level) for level in range(1,25)]:
             game=StrengthMachine(ticks)
             award=game.spin()
-            phase=(24-level)*48//23
+            phase=(24-level)*62//23-14
             frames=72-phase
             expected_slot=(-((frames+1)//2))%24
             self.assertEqual(game.frames,frames)

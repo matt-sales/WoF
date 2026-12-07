@@ -29,7 +29,7 @@ class WheelMachine(Machine):
         if offset==0x9000:self.done=True;uc.emu_stop();return
         sp=uc.reg_read(UC_X86_REG_SP);ss=uc.reg_read(UC_X86_REG_SS)*16
         if address==self.CS*16+15:
-            uc.reg_write(UC_X86_REG_AX,self.phase)
+            uc.reg_write(UC_X86_REG_AX,self.phase&65535)
             target,segment=struct.unpack('<HH',uc.mem_read(ss+sp,4))
             uc.reg_write(UC_X86_REG_SP,sp+4);uc.reg_write(UC_X86_REG_CS,segment);uc.reg_write(UC_X86_REG_IP,target);return
         if not 0<=offset<0x10000:return
@@ -67,7 +67,7 @@ def run():
         assert machine.uc.reg_read(UC_X86_REG_BX)==0x1357 and machine.uc.reg_read(UC_X86_REG_DX)==0x2468
         assert machine.uc.reg_read(UC_X86_REG_EFLAGS)&0xffff==0x247
     ratios=[]
-    for phase in range(49):
+    for phase in range(-14,49):
         for side in (2,72):
             result=[]
             for fast in (False,True):
@@ -78,6 +78,6 @@ def run():
             assert len(fast[1])>=72-phase
             assert 0.79<=fast[0]/slow[0]<=0.85,(phase,slow[0],fast[0])
             ratios.append(fast[0]/slow[0])
-    print(f'PASS: 11 assembled wheel-clock boundaries preserve registers/flags; 98 wheel paths keep identical frames, slots and awards at {min(ratios):.1%}..{max(ratios):.1%} duration.',flush=True)
+    print(f'PASS: 11 assembled wheel-clock boundaries preserve registers/flags; 126 wheel paths keep identical frames, slots and awards at {min(ratios):.1%}..{max(ratios):.1%} duration.',flush=True)
 
 if __name__=='__main__':run()

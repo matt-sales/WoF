@@ -189,6 +189,15 @@ def build(original_path, output_path, assembler):
         old=b'Please enter one vowel, then hit RETURN.'
         new=b'Pick 1 vowel (E given), then RETURN.'
         patch(image,address,old.hex(),new+b' '*(len(old)-len(new)))
+    # The solve navigator increments before checking a tile. Begin just before
+    # column zero so a hidden letter in the top-left tile is not skipped.
+    patch(image, 0x0635, '2b c0 89 46 fa 89 46 fc b8 01 00 50',
+          bytes.fromhex('c7 46 fa ff ff c7 46 fc 00 00 6a 01'))
+    # Human phases may begin at -14. Clamp only the delay lookup index to zero
+    # for those extra fast frames, retaining the original signed loop counter.
+    patch(image, 0x0c54, '8b 5e f2 d1 e3',
+          b'\x9a' + struct.pack('<HH', 18, EXTENSION_BASE // 16))
+    relocations.append((0x0c57, 0))
     # Human spins use a timed strength meter; AI still calls the native RNG.
     patch(image,0x0c24,'B8 18 00 50 2B C0 50 E8 B7 03 83 C4 04 89 46 F8',
           b'\x9a'+struct.pack('<HH',15,EXTENSION_BASE//16)

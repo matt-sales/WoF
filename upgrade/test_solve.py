@@ -61,11 +61,19 @@ def run():
         assert not game.keys,(name,'unused input',game.keys)
         assert all(ch not in called for ch in game.entered),name
         print('PASS:',name,flush=True)
+    # A full-width first line starts at tile (0,0), unlike centered fixtures.
+    puzzle="I'M BEGINNING TO GET THE PICTURE"
+    for called,bonus in [('BGNT',False),('',False),('BGNT',True),('IBGNT',False)]:
+        keys=[ord(ch) for ch in puzzle if 'A'<=ch<='Z' and ch not in called]+[13]
+        game=SolveMachine(puzzle,called,keys,bonus);game.solve()
+        assert game.won is True,(called,bonus,game.entered,game.positions)
+        assert game.positions[0]==((0,2) if 'I' in called else (0,0)),game.positions
+        print('PASS: top-left solve tile, exact apostrophe phrase, called='+called+', bonus='+str(bonus),flush=True)
     game=SolveMachine('BABBLE','LE',[ord('l'),ord('B'),13]);game.solve()
     assert game.won is False and game.entered==['B'],'Early Enter handling changed'
     game=SolveMachine('BABBLE','LE',[ord('l'),ord('e')]);game.solve()
     assert game.won is None and not game.entered and game.timer_polls>=3,'Called-letter input bypassed the countdown'
     print('PASS: early Enter and timeout after rejected keys.')
-    print('PASS: 10 solve-entry scenarios; called letters ignored, repeats/editing preserved.')
+    print('PASS: 14 solve-entry scenarios; called letters ignored, repeats/editing preserved.')
 
 if __name__=='__main__':run()

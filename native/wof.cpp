@@ -95,6 +95,7 @@ static void applyNameRow() {
 
 static U8 meterTrace[256];
 static U32 meterCount;
+static U32 meterTraceTimes[256];
 // Bonus presentation follows confirmed selector counts, not stale buffer bytes.
 static const U8 BONUS_FREE_REVEAL = 5;
 static U8 bonusUiPhase, bonusConsonantCount, bonusVowelValid;
@@ -369,6 +370,12 @@ static void biosInterrupt(U8 number) {
     case 0x1a:
         if (ah == 0) {
             x = readm(0x46c, 4);
+            if (c.s[CS] == 0x4000 && readm(0x40000 + GAME_METER_ACTIVE, 1)) {
+                // Meter-only 36.4 Hz clock: all 24 levels remain selectable at
+                // twice the original 18.2 Hz pace. Split to avoid overflow.
+                U32 elapsed = timeGetTime() - startTime;
+                x = (elapsed / 10000) * 364 + (elapsed % 10000) * 364 / 10000;
+            }
             setreg(CX, x >> 16, 2);
             setreg(DX, x & 65535, 2);
             setreg(AX, 0, 1);
@@ -563,7 +570,7 @@ static void dosInterrupt() {
         bool ready =
             scriptIndex < scriptCount && scriptTimes[scriptIndex] <= timeGetTime() - startTime;
         if (scenario == 2 && meterSeen && scriptIndex == scriptCount - 1 &&
-            timeGetTime() - meterTime < 1100)
+            timeGetTime() - meterTime < 1600)
             ready = false;
         if (ready && !keyAvailable() && (scriptIndex == 0 || blocking || selector))
             enqueue(scriptKeys[scriptIndex++]);
@@ -1751,6 +1758,7 @@ static void scenarioPoll() {
                           (U16)readm(0x40000 + GAME_SELECTED_PHASE, 2)};
         artifact("spin.bin", summary, sizeof(summary));
         artifact("trace.bin", meterTrace, meterCount);
+        artifact("meter-times.bin", meterTraceTimes, meterCount * sizeof(U32));
         writeLog("Strength scenario completed");
         scenarioCompleted = stopped = true;
     }
@@ -1778,8 +1786,10 @@ static void updateHost() {
             startSlot = (U16)readm(0x2ef30 + 0x690, 2);
         }
         U8 level = (U8)readm(0x40000 + GAME_STRENGTH_LEVEL, 2);
-        if (meterCount < 256 && (!meterCount || meterTrace[meterCount - 1] != level))
+        if (meterCount < 256 && (!meterCount || meterTrace[meterCount - 1] != level)) {
+            meterTraceTimes[meterCount] = now - meterTime;
             meterTrace[meterCount++] = level;
+        }
         if (level == 24)
             artifact("meter.bin", mem + 0xb8000, 16384);
     }

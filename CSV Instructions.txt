@@ -60,5 +60,6 @@ vowel. Future puzzle edits belong in PUZZLES.CSV.
 
 SPIN STRENGTH
 Press F1 to choose SPIN, then F1 again to stop the rising/falling strength bar.
-Your selected strength controls the human spin; computer players use random spins.
+The bar cycles twice as fast. Minimum power is unchanged; maximum human power
+travels about 20% farther. Computer players use their original random spins.
 The puzzle board is covered while the bar runs and reappears when F1 locks the spin.

@@ -1,6 +1,6 @@
 # Player download
 
-[**Download WoF 1.0.0 for Windows**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.0-Windows.zip)
+[**Download WoF 1.0.1 for Windows**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.1-Windows.zip)
 
 Extract the entire ZIP into a writable folder and run `WheelOfFortune/wof.exe` or `Play.bat`. The ZIP includes the Windows game, artwork, puzzle CSV and player instructions. No developer tools or DOSBox are needed. Do not use GitHub's source-code ZIP as the player download.
 

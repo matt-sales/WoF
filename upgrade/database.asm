@@ -12,6 +12,7 @@ jmp near bonus_free_prepare
 jmp near bonus_choices_prepare
 jmp near bonus_consonant_valid
 jmp near strength_spin
+jmp near strength_delay_index
 
 initialize:
     pushad

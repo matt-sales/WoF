@@ -1,7 +1,8 @@
 ; Human spin strength: independent of RNG, timed by the BIOS clock rather
 ; than the emulated CPU's instruction rate. Original BP frame is preserved.
-; Native wheel phase 0 is fastest/longest (72 animation steps); phase 48
-; starts later on the original deceleration curve (24 animation steps).
+; Human phase -14 adds fourteen fastest steps (86 total, about 20% more
+; than 72). Phase 48 still gives the original minimum of 24 steps.
+; The safe delay adapter uses delay[0] while the phase is negative.
 strength_spin:
     push bx
     push cx
@@ -104,10 +105,11 @@ strength_spin:
     mov byte [cs:meter_active], 0
     mov ax, 24
     sub ax, [cs:locked_strength]
-    mov bx, 48
+    mov bx, 62
     mul bx
     mov bx, 23
-    div bx                       ; phase 48 at level 1; 0 at level 24
+    div bx
+    sub ax, 14                   ; phase 48 at level 1; -14 at level 24
     mov [cs:selected_phase], ax
     jmp .return
 .computer:
@@ -123,7 +125,8 @@ strength_spin:
     retf
 
 ; One level per BIOS tick, including both endpoints. A full oscillation is
-; 46 ticks, approximately 2.53 seconds. No timer reset or random calls.
+; 46 ticks. The Windows host supplies a meter-only double-rate clock,
+; so a full cycle takes about 1.26 seconds. No shared timer reset or RNG.
 strength_advance:
     mov ax, [cs:strength_level]
     add ax, [cs:strength_direction]
@@ -139,6 +142,19 @@ strength_advance:
 .store:
     mov [cs:strength_level], ax
     ret
+
+; FAR replacement for MOV BX,[BP-0Eh]; SHL BX,1 in the wheel loop.
+; Negative human phases add fast frames before the existing slowdown curve.
+; Clamp only the lookup index, never the signed loop counter. Computer
+; phases are nonnegative and use exactly the original delay indices.
+strength_delay_index:
+    mov bx, [bp-0x0e]
+    test bx, bx
+    jns .index
+    xor bx, bx
+.index:
+    shl bx, 1
+    retf
 
 strength_paint:
     xor al, al

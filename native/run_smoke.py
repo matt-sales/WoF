@@ -191,8 +191,15 @@ def run(exe,game,folder):
             (out/'SNAP1.BIN').write_bytes((out/'state.txt.meter.bin').read_bytes());run_strength_smoke.verify_cover(out)
             trace=list((out/'state.txt.trace.bin').read_bytes());assert len(trace)>46 and min(trace)==1 and max(trace)==24,trace
             assert trace.index(24)<trace.index(1,1),trace
+            times=list(struct.unpack('<'+'I'*len(trace),(out/'state.txt.meter-times.bin').read_bytes()))
+            bottom=trace.index(1,1);first=trace.index(2);second=trace.index(2,bottom)
+            cycle_ms=times[second]-times[first]
+            assert 1100<=cycle_ms<=1500,('Strength cycle must be about 1.26s, twice the previous speed',cycle_ms)
+            assert all(abs(a-b)==1 for a,b in zip(trace,trace[1:])),trace
+            print(f'PASS: all 24 strength levels, both endpoints, double-speed cycle {cycle_ms}ms.',flush=True)
             start_frame,start_slot,end_frame,end_slot,level,phase=struct.unpack('<6H',(out/'state.txt.spin.bin').read_bytes())
-            assert 1<=level<=24 and phase==(24-level)*48//23
+            phase=phase if phase<32768 else phase-65536
+            assert 1<=level<=24 and phase==(24-level)*62//23-14
             expected_frame,expected_slot=start_frame,start_slot
             for _ in range(72-phase):
                 expected_frame=(expected_frame-1)%48
