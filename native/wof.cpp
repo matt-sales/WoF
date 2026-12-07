@@ -35,6 +35,8 @@ static bool testMode = false, interpretCsv = false, csvInitialized = false,
 static int scenario = 0;
 static bool scenarioStarted = false, freeCaptured = false, meterSeen = false;
 static U32 meterTime;
+static bool originalMeterClock;
+static S64 integerFromDouble(double value);
 static U16 startFrame, startSlot;
 // Indexed by logical player: shuffle occupants, preserve displayed seat order.
 static U8 nameRows[3] = {0, 1, 2};
@@ -370,11 +372,11 @@ static void biosInterrupt(U8 number) {
     case 0x1a:
         if (ah == 0) {
             x = readm(0x46c, 4);
-            if (c.s[CS] == 0x4000 && readm(0x40000 + GAME_METER_ACTIVE, 1)) {
-                // Meter-only 36.4 Hz clock: all 24 levels remain selectable at
-                // twice the original 18.2 Hz pace. Split to avoid overflow.
+            if (!originalMeterClock && c.s[CS] == 0x4000 && readm(0x40000 + GAME_METER_ACTIVE, 1)) {
+                // The game programs PIT channel 0 to 48D3h, about 64 Hz.
+                // Double its actual rate, rather than assuming the BIOS default.
                 U32 elapsed = timeGetTime() - startTime;
-                x = (elapsed / 10000) * 364 + (elapsed % 10000) * 364 / 10000;
+                x = (U32)integerFromDouble((double)elapsed * 2386.364 / pitDivisor);
             }
             setreg(CX, x >> 16, 2);
             setreg(DX, x & 65535, 2);
@@ -1782,6 +1784,7 @@ static void updateHost() {
         if (!meterSeen) {
             meterSeen = true;
             meterTime = now;
+            artifact("meter-pit.bin", &pitDivisor, sizeof(pitDivisor));
             startFrame = (U16)readm(0x2ef30 + 0x68e, 2);
             startSlot = (U16)readm(0x2ef30 + 0x690, 2);
         }
@@ -2120,6 +2123,8 @@ extern "C" void WINAPI WinMainCRTStartup() {
             probeRoundKind = lstrcmpA(value, "bonus") == 0     ? CSV_BONUS
                              : lstrcmpA(value, "regular") == 0 ? CSV_REGULAR
                                                                : CSV_ANY;
+        } else if (lstrcmpA(arg, "--original-meter-clock") == 0) {
+            originalMeterClock = true; // Diagnostic baseline: unmodified BIOS tick source.
         } else if (lstrcmpA(arg, "--name-order-seed") == 0) {
             p = argument(p, value);
             nameSeed = decimal(value);

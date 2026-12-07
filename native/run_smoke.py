@@ -130,7 +130,7 @@ def verify_bonus_ui(folder):
         write_rgb_png(folder/(name+'.png'),data,640,400)
     print(f'PASS: {len(trace)} live bonus UI states: free reveal panels before/during letter turns, given/chosen large letters, alphabet gaps, 30/10s countdowns, rejection and Backspace.',flush=True)
 
-def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
+def execute(exe,game,folder,scenario,csv_data,extra=(),window=False,original_meter=False):
     folder.mkdir(parents=True,exist_ok=True)
     for name in ['girl.dat','wheels.dat','values.dat','champs.dat','clist.dat']:shutil.copy2(game/name,folder/name)
     csv_path=folder/'PUZZLES.CSV';csv_path.write_bytes(csv_data)
@@ -138,6 +138,7 @@ def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     result_path=folder/'state.txt'
     for path in folder.glob('state.txt.*'):path.unlink()
     command=[str(exe),'--hidden-window' if window else '--headless','--no-history','--scenario',scenario,'--game',str(folder),'--timeout','90000','--name-order-seed','0','--script',str(script),'--state',str(result_path),'--memory',str(folder/'memory.bin'),'--capture',str(folder/'SNAP2.BIN')]
+    if original_meter:command.append('--original-meter-clock')
     subprocess.run(command,check=True,timeout=100)
     state=dict(line.split('=',1) for line in result_path.read_text().splitlines())
     assert state['fault']=='0' and state['mode']=='4',state
@@ -158,10 +159,12 @@ def run(exe,game,folder):
       'strength':('strength',b'PUZZLE,CATEGORY,DATE,ROUND\nSTRENGTH METER TEST,PHRASE,9/26/1995,R1\nBONUS ONLY PUZZLE,THING,2005,BR\n',[0x3920,0x3b00,0x3b00],True),
       'bonus':('bonus',b'PUZZLE,CATEGORY,DATE,TYPE\nREGULAR ONLY PUZZLE,THING,1995,R1\nRSTLNE CDM A B,BONUS TEST,2005-01-01,BR\n',[0x3920,0x1c0d,0x1352,0x1f53,0x1245,0x2e43,0x2e43,0x2044,0x0e08,0x2044,0x324d,0x1c0d,0x1245,0x1e41,0x0e08,0x1245,0x1e41,0x1c0d],True),
     }
+    jobs['strength-original']=jobs['strength'][:3]+(False,)
+    strength_cycles={}
     for label,date in [('eighties','10/1/84*'),('tens','6/15/2019'),('invalid-date','not a date')]:
         jobs[label]=('round',f'PUZZLE,CATEGORY,DATE\nDATE LABEL TEST,PHRASE,{date}\n'.encode(),[],False)
     def job(name):
-        scenario,data,keys,window=jobs[name];out=folder/name;state,memory=execute(exe,game,out,scenario,data,keys,window)
+        scenario,data,keys,window=jobs[name];out=folder/name;state,memory=execute(exe,game,out,scenario,data,keys,window,original_meter=name=='strength-original')
         if name in ['installed','capacity','eighties','tens','invalid-date']:
             report,rows,_=check_puzzles.analyze(out/'PUZZLES.CSV')
             assert state['board'] in {r['board'] for r in rows},'Loaded board is not from the CSV'
@@ -194,9 +197,12 @@ def run(exe,game,folder):
             times=list(struct.unpack('<'+'I'*len(trace),(out/'state.txt.meter-times.bin').read_bytes()))
             bottom=trace.index(1,1);first=trace.index(2);second=trace.index(2,bottom)
             cycle_ms=times[second]-times[first]
-            assert 1100<=cycle_ms<=1500,('Strength cycle must be about 1.26s, twice the previous speed',cycle_ms)
+            original=name=='strength-original'
+            assert (650<=cycle_ms<=800) if original else (300<=cycle_ms<=430),('Unexpected actual-clock cycle',name,cycle_ms)
+            assert struct.unpack('<I',(out/'state.txt.meter-pit.bin').read_bytes())[0]==0x48d3
+            strength_cycles[name]=cycle_ms
             assert all(abs(a-b)==1 for a,b in zip(trace,trace[1:])),trace
-            print(f'PASS: all 24 strength levels, both endpoints, double-speed cycle {cycle_ms}ms.',flush=True)
+            print(f'PASS: {name}: all 24 levels, both endpoints, cycle {cycle_ms}ms with game PIT divisor 48D3h.',flush=True)
             start_frame,start_slot,end_frame,end_slot,level,phase=struct.unpack('<6H',(out/'state.txt.spin.bin').read_bytes())
             phase=phase if phase<32768 else phase-65536
             assert 1<=level<=24 and phase==(24-level)*62//23-14
@@ -205,9 +211,12 @@ def run(exe,game,folder):
                 expected_frame=(expected_frame-1)%48
                 if expected_frame%2:expected_slot=(expected_slot-1)%24
             assert (end_frame,end_slot)==(expected_frame,expected_slot)
-            assert int(state['paint_frames'])>0,'Windows GDI was not exercised'
+            if window:assert int(state['paint_frames'])>0,'Windows GDI was not exercised'
         print(f'PASS: native {name} scenario; {state["steps"]} instructions; paint frames {state["paint_frames"]}; audio opened {state["audio"]}',flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(job,jobs))
+    ratio=strength_cycles['strength-original']/strength_cycles['strength']
+    assert 1.85<=ratio<=2.15,('Selector must be twice the actual original rate',strength_cycles)
+    print(f'PASS: selector is {ratio:.2f}x the measured original speed ({strength_cycles}).',flush=True)
     print('PASS: native CSV round, 100,000-puzzle round, bonus, strength and Windows GDI scenarios.')
 
 if __name__=='__main__':

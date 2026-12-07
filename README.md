@@ -4,7 +4,7 @@ A standalone Windows engine for the 1987 ShareData Wheel of Fortune game, preser
 
 ## Download and play
 
-[**Download the complete Windows game (ZIP)**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.1-Windows.zip)
+[**Download the complete Windows game (ZIP)**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.2-Windows.zip)
 
 Extract the ZIP into a writable folder and run `WheelOfFortune/wof.exe`. Everything needed to play is bundled; no DOSBox or developer tools are required. See [release downloads and upgrade instructions](releases/README.md).
 

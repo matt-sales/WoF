@@ -1,6 +1,8 @@
 # Player download
 
-[**Download WoF 1.0.1 for Windows**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.1-Windows.zip)
+[**Download WoF 1.0.2 for Windows**](https://github.com/mysteriouskangaroo/WoF/raw/main/releases/WoF-1.0.2-Windows.zip)
+
+Version 1.0.2 corrects the selector clock regression in 1.0.1: its movement is now twice the actual original rate.
 
 Extract the entire ZIP into a writable folder and run `WheelOfFortune/wof.exe` or `Play.bat`. The ZIP includes the Windows game, artwork, puzzle CSV and player instructions. No developer tools or DOSBox are needed. Do not use GitHub's source-code ZIP as the player download.
 
