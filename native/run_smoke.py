@@ -63,14 +63,18 @@ def verify_bonus_ui(folder):
     assert any(a>b for a,b in zip(consonant_counts,consonant_counts[1:])),'Backspace did not remove a consonant'
     vowel_counts=[row[2] for row in trace if row[0]==2]
     assert any(a>b for a,b in zip(vowel_counts,vowel_counts[1:])),'Backspace did not remove the vowel'
-    def glyph(data,ch,x,y,color):
+    def glyph(data,ch,x,y,color,scale=3):
         for row in range(8):
             for col in range(8):
                 expected=color if fonts[ch][row]&(1<<col) else 0
-                for dy in range(3):
-                    for dx in range(3):
-                        actual=struct.unpack_from('<I',data,((y+row*3+dy)*640+x+col*3+dx)*4)[0]
+                for dy in range(scale):
+                    for dx in range(scale):
+                        actual=struct.unpack_from('<I',data,((y+row*scale+dy)*640+x+col*scale+dx)*4)[0]
                         assert actual==expected,(chr(ch),x,y,row,col,hex(actual),hex(expected))
+    for phase,seconds in [(1,'30'),(2,'10')]:
+        first=next(row for row in trace if row[0]==phase)
+        data=(folder/f'state.txt.bonus-ui-{first[7]:02}.bin').read_bytes()
+        for n,ch in enumerate(seconds):glyph(data,ord(ch),580+n*16,248,0xffff55,2)
     for phase,count,valid,c,d,m,vowel,index in trace:
         data=(folder/f'state.txt.bonus-ui-{index:02}.bin').read_bytes()
         for n,ch in enumerate(b'RSTLNE'):glyph(data,ch,36+n*44,282,0xffff55)
@@ -91,7 +95,7 @@ def verify_bonus_ui(folder):
     for name,row in [('BONUS-GIVEN',first),('BONUS-CHOSEN',chosen)]:
         data=(folder/f'state.txt.bonus-ui-{row[7]:02}.bin').read_bytes()
         write_rgb_png(folder/(name+'.png'),data,640,400)
-    print(f'PASS: {len(trace)} live bonus UI states: given/chosen large letters, alphabet gaps, rejection and Backspace.',flush=True)
+    print(f'PASS: {len(trace)} live bonus UI states: given/chosen large letters, alphabet gaps, 30/10s countdowns, rejection and Backspace.',flush=True)
 
 def execute(exe,game,folder,scenario,csv_data,extra=(),window=False):
     folder.mkdir(parents=True,exist_ok=True)
@@ -140,6 +144,8 @@ def run(exe,game,folder):
             for ch in 'RSTLNECDMA':assert memory[DS+0x7baf+ord(ch)]==0
             assert int(state['keys'])==26
             assert state['bonus_phase']=='4','Bonus panels did not clear for timed solving'
+            assert state['choice_timeouts']=='0' and state['auto_consonants']==state['auto_vowels']=='0',state
+            assert 0<int(state['consonant_ms'])<30000 and 0<int(state['vowel_ms'])<10000,state
             verify_bonus_ui(out)
         else:
             (out/'SNAP1.BIN').write_bytes((out/'state.txt.meter.bin').read_bytes());run_strength_smoke.verify_cover(out)

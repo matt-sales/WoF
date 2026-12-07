@@ -43,6 +43,24 @@ static U8 bonusUiPhase, bonusConsonantCount, bonusVowelValid;
 static U32 bonusUiCaptureIndex = 0xffffffffu;
 static U8 bonusUiTrace[512];
 static U32 bonusUiTraceSize;
+static bool bonusChoiceClockStarted;
+static U32 bonusChoiceStart, bonusChoiceRandom, bonusChoiceTimeouts;
+static U32 bonusAutoConsonants, bonusAutoVowels, bonusConsonantMs, bonusVowelMs;
+static U32 bonusChoiceLimit() {
+    return bonusUiPhase == 1 ? 30000u : 10000u;
+}
+static U32 bonusSecondsLeft(U32 now) {
+    if (bonusUiPhase != 1 && bonusUiPhase != 2)
+        return 0;
+    U32 elapsed = bonusChoiceClockStarted ? now - bonusChoiceStart : 0;
+    return elapsed >= bonusChoiceLimit() ? 0 : (bonusChoiceLimit() - elapsed + 999) / 1000;
+}
+static void resetBonusChoiceTiming() {
+    bonusChoiceClockStarted = false;
+    bonusChoiceStart = bonusChoiceTimeouts = 0;
+    bonusAutoConsonants = bonusAutoVowels = bonusConsonantMs = bonusVowelMs = 0;
+}
+static void pollBonusChoice(U32 now);
 static void captureBonusUi();
 static void scenarioPoll();
 static U32 steps = 0, exitCode = 0, dta = 0;
@@ -391,6 +409,71 @@ static void heapService(U32 service, U32 paragraphs) {
             heapUsed[start + n] = 1;
     heapSizes[start] = (U16)paragraphs;
 }
+static U8 randomBonusLetter(const char *pool, U32 count) {
+    if (!bonusChoiceRandom)
+        bonusChoiceRandom = 0x574f4631u;
+    bonusChoiceRandom ^= bonusChoiceRandom << 13;
+    bonusChoiceRandom ^= bonusChoiceRandom >> 17;
+    bonusChoiceRandom ^= bonusChoiceRandom << 5;
+    return (U8)pool[bonusChoiceRandom % count];
+}
+static void pollBonusChoice(U32 now) {
+    if (c.s[CS] != 0x1000 ||
+        !(bonusUiPhase == 1 && c.ip == 0x422c || bonusUiPhase == 2 && c.ip == 0x4136))
+        return;
+    U32 local = linear(c.s[SS], reg(BP, 2) - (bonusUiPhase == 1 ? 8 : 6));
+    U32 count = readm(local, 2);
+    if (bonusUiPhase == 1)
+        bonusConsonantCount = (U8)(count > 3 ? 3 : count);
+    else
+        bonusVowelValid = count != 0;
+    if (!bonusChoiceClockStarted) {
+        bonusChoiceStart = now;
+        bonusChoiceClockStarted = true;
+        if (bonusUiPhase == 1 && !bonusChoiceRandom)
+            bonusChoiceRandom = now ^ GetCurrentProcessId() ^ readm(0x46c, 4) ^ 0x42574f46u;
+    }
+    if (now - bonusChoiceStart < bonusChoiceLimit())
+        return;
+    // Run only at the selector's polling boundary, with its own BP/stack frame
+    // intact. Finish through its normal cleanup, as Enter would do.
+    if (bonusUiPhase == 1) {
+        while (bonusConsonantCount < 3) {
+            char pool[16];
+            U32 size = 0;
+            const char *allowed = "BCDFGHJKMPQVWXYZ";
+            for (int i = 0; allowed[i]; i++) {
+                bool used = false;
+                for (int n = 0; n < bonusConsonantCount; n++)
+                    if (mem[0x2ef30 + 0x7b72 + n] == allowed[i])
+                        used = true;
+                if (!used)
+                    pool[size++] = allowed[i];
+            }
+            mem[0x2ef30 + 0x7b72 + bonusConsonantCount++] = randomBonusLetter(pool, size);
+            bonusAutoConsonants++;
+        }
+        writem(local, 4, 2); // Three choices plus Enter.
+        c.ip = 0x4366;
+        bonusChoiceTimeouts |= 1;
+        writeLog("Bonus consonant deadline reached; missing choices filled at random.");
+    } else {
+        if (!bonusVowelValid) {
+            mem[0x2ef30 + 0x9c42] = randomBonusLetter("AIOU", 4);
+            bonusAutoVowels++;
+        }
+        bonusVowelValid = 1;
+        writem(local, 2, 2); // One choice plus Enter.
+        c.ip = 0x41dc;
+        bonusChoiceTimeouts |= 2;
+        writeLog("Bonus vowel deadline reached; choices confirmed.");
+    }
+    // Discard stale input from the expired phase, including DOS's cached key.
+    keyHead = keyTail;
+    extendedKey = -1;
+    writem(0x2ef30 + 0x2756, 0, 2);
+    writem(0x2ef30 + 0x2758, 0, 2);
+}
 static void dosInterrupt() {
     U32 ax = reg(AX, 2), ah = ax >> 8, al = ax & 255, bx = reg(BX, 2), cx = reg(CX, 2),
         dx = reg(DX, 2), address = linear(c.s[DS], dx), n;
@@ -401,7 +484,7 @@ static void dosInterrupt() {
     c.flags &= ~CF;
     if (ah == 6 && (dx & 255) == 255) {
         scenarioPoll();
-        if (stopped || scenario == 1 && scenarioStarted && c.ip == 0xec0)
+        if (stopped || (scenario == 1 || scenario == 4) && scenarioStarted && c.ip == 0xec0)
             return;
         bool blocking = instruction_ip == 0x4d35 && c.s[CS] == 0x1000;
         U32 caller = readm(linear(c.s[SS], reg(SP, 2)), 2);
@@ -1151,8 +1234,17 @@ static void renderBonusUi(const U32 palette[4]) {
                          : bonusUiPhase == 2 ? "CHOOSE 1 VOWEL, THEN ENTER"
                                              : "REVEALING YOUR LETTERS";
     pixelText(prompt, (640 - length(prompt) * 16) / 2, 360, 2, palette[3]);
-    if (bonusUiPhase < 3)
-        pixelText("BACKSPACE TO CHANGE", 248, 390, 1, palette[1]);
+    if (bonusUiPhase < 3) {
+        char timer[64];
+        U32 seconds = bonusSecondsLeft(timeGetTime());
+        wsprintfA(timer, "%02u", seconds);
+        pixelText(timer, 580, 248, 2, palette[seconds <= 5 ? 2 : 3]);
+        wsprintfA(timer, "%u SECONDS LEFT - BACKSPACE TO CHANGE", seconds);
+        pixelText(timer, (640 - length(timer) * 8) / 2, 390, 1, palette[1]);
+    } else if (bonusChoiceTimeouts) {
+        const char *message = "TIME LIMIT REACHED - CHOICES CONFIRMED";
+        pixelText(message, (640 - length(message) * 8) / 2, 390, 1, palette[1]);
+    }
 }
 static void convertPixels() {
     // CGA color-select bits: RGBI background, intensity (bit 4), palette (bit 5).
@@ -1363,6 +1455,7 @@ static void loadScript() {
 }
 static void nativeInitializeCsv() {
     bonusUiPhase = bonusConsonantCount = bonusVowelValid = 0;
+    resetBonusChoiceTiming();
     char path[MAX_PATH];
     U32 count = 0;
     U8 records[336];
@@ -1401,6 +1494,7 @@ static void nativeClaimRound() {
         return;
     }
     bonusUiPhase = bonusConsonantCount = bonusVowelValid = 0;
+    resetBonusChoiceTiming();
     U32 round = readm(linear(c.s[DS], 0x4808), 2);
     // The assembly wraps the record index for CSVs with fewer than four rows.
     U32 slot = round % (total < 4 ? total : 4);
@@ -1500,7 +1594,7 @@ static void scenarioPoll() {
         scenarioCompleted = stopped = true;
         return;
     }
-    if (scenario == 1 && csvInitialized && keyHead >= 8 && !scenarioStarted &&
+    if ((scenario == 1 || scenario == 4) && csvInitialized && keyHead >= 8 && !scenarioStarted &&
         instruction_ip == 0x4d35) {
         const U8 stub[] = {0xc7, 0x06, 0x08, 0x48, 0x03, 0x00, 0xc7, 0x06, 0x04, 0x48, 0x00, 0x00,
                            0xc7, 0x06, 0xb0, 0x28, 0xe8, 0x03, 0xe8, 0xa4, 0x11, 0xeb, 0xfe};
@@ -1509,7 +1603,7 @@ static void scenarioPoll() {
         scenarioStarted = true;
         return;
     }
-    if (scenario == 1 && scenarioStarted) {
+    if ((scenario == 1 || scenario == 4) && scenarioStarted) {
         U32 caller = readm(linear(c.s[SS], reg(SP, 2)), 2);
         if (!freeCaptured && instruction_ip == 0x4d48 && caller == 0x422f) {
             U8 data[80];
@@ -1520,12 +1614,16 @@ static void scenarioPoll() {
             artifact("bonus-free.bin", data, 80);
             freeCaptured = true;
         }
-        if (freeCaptured && scriptIndex == scriptCount && readm(ds + 0x480c, 2) == 1 &&
-            !mem[ds + 0x7baf + 'C'] && !mem[ds + 0x7baf + 'D'] && !mem[ds + 0x7baf + 'M'] &&
-            !mem[ds + 0x7baf + 'A']) {
+        if (scenario == 1 && freeCaptured && scriptIndex == scriptCount &&
+            readm(ds + 0x480c, 2) == 1 && !mem[ds + 0x7baf + 'C'] && !mem[ds + 0x7baf + 'D'] &&
+            !mem[ds + 0x7baf + 'M'] && !mem[ds + 0x7baf + 'A']) {
             writeLog("Bonus scenario completed");
             scenarioCompleted = stopped = true;
         }
+    }
+    if (scenario == 4 && scenarioStarted && bonusUiPhase == 4) {
+        writeLog("Bonus timeout scenario completed");
+        scenarioCompleted = stopped = true;
     }
     // Capture at the original wheel routine's RET, before cash/lose-turn/
     // bankrupt handling diverges. A keyboard checkpoint misses non-cash spins.
@@ -1621,10 +1719,12 @@ static void saveState() {
         text,
         "exit=%u\r\nfault=%u\r\nmode=%u\r\nround=%u\r\nplayer=%u\r\nkeys=%u\r\nsteps=%u\r\npaint_"
         "frames=%u\r\npresent_frames=%u\r\naudio=%u\r\npalette=%u\r\ncs=%04X\r\nip=%04X\r\nboard=%"
-        "s\r\ncategory=%s\r\nbonus_phase=%u\r\n",
+        "s\r\ncategory=%s\r\nbonus_phase=%u\r\nchoice_timeouts=%u\r\n"
+        "auto_consonants=%u\r\nauto_vowels=%u\r\nconsonant_ms=%u\r\nvowel_ms=%u\r\n",
         exitCode, faulted ? 1 : 0, readm(0x449, 1), readm(ds + 0x4808, 2), readm(ds + 0x7ce6, 2),
         keyHead, steps, paintCount, presentCount, audio ? 1 : 0, cgaColorSelect, c.s[CS], c.ip,
-        board, category, bonusUiPhase);
+        board, category, bonusUiPhase, bonusChoiceTimeouts, bonusAutoConsonants, bonusAutoVowels,
+        bonusConsonantMs, bonusVowelMs);
     saveFile(statePath, text, length(text));
     saveFile(capturePath, mem + 0xb8000, 16384);
     saveFile(memoryPath, mem, sizeof(mem));
@@ -1676,10 +1776,61 @@ static void cpuProbe(const char *input, const char *output) {
     HeapFree(GetProcessHeap(), 0, source);
     HeapFree(GetProcessHeap(), 0, result);
 }
+static void bonusClockProbe(const char *input, const char *output) {
+    U8 *source = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x40000);
+    U32 size = 0;
+    if (!source || !loadFile(input, source, 0x40000, &size) || size < 8 ||
+        *(U32 *)source != 0x4b434342u)
+        ExitProcess(2); // BCCK
+    U32 count = *(U32 *)(source + 4);
+    if (count > 2048 || size != 8 + count * 28)
+        ExitProcess(3);
+    U8 *result = (U8 *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 8 + count * 40);
+    if (!result)
+        ExitProcess(4);
+    copy(result, "BCOU", 4);
+    *(U32 *)(result + 4) = count;
+    for (U32 n = 0; n < count; n++) {
+        U32 *f = (U32 *)(source + 8 + n * 28), *out = (U32 *)(result + 8 + n * 40);
+        zero(&c, sizeof(c));
+        c.s[CS] = 0x1000;
+        c.s[SS] = 0x6000;
+        c.r[BP] = 0x100;
+        c.ip = f[0] == 1 ? 0x422c : f[0] == 2 ? 0x4136 : 0x1234;
+        bonusUiPhase = (U8)f[0];
+        bonusConsonantCount = (U8)f[1];
+        bonusVowelValid = (U8)f[2];
+        resetBonusChoiceTiming();
+        bonusChoiceRandom = f[6];
+        copy(mem + 0x2ef30 + 0x7b72, &f[3], 3);
+        mem[0x2ef30 + 0x9c42] = (U8)(f[3] >> 24);
+        U32 local = linear(c.s[SS], reg(BP, 2) - (bonusUiPhase == 1 ? 8 : 6));
+        writem(local, bonusUiPhase == 1 ? f[1] : f[2], 2);
+        keyHead = 0;
+        keyTail = 2;
+        extendedKey = 'X';
+        writem(0x2ef30 + 0x2756, 1, 2);
+        pollBonusChoice(f[4]);
+        pollBonusChoice(f[5]);
+        out[0] = c.ip;
+        out[1] = readm(local, 2);
+        copy(out + 2, mem + 0x2ef30 + 0x7b72, 3);
+        ((U8 *)(out + 2))[3] = mem[0x2ef30 + 0x9c42];
+        out[3] = bonusConsonantCount;
+        out[4] = bonusVowelValid;
+        out[5] = bonusChoiceTimeouts;
+        out[6] = bonusSecondsLeft(f[5]);
+        out[7] = keyTail - keyHead;
+        out[8] = bonusAutoConsonants;
+        out[9] = bonusAutoVowels;
+    }
+    saveFile(output, result, 8 + count * 40);
+    ExitProcess(0);
+}
 extern "C" void WINAPI WinMainCRTStartup() {
     char arg[MAX_PATH], value[MAX_PATH], probePath[MAX_PATH], csvProbe[MAX_PATH],
-        historyProbe[MAX_PATH];
-    probePath[0] = csvProbe[0] = historyProbe[0] = 0;
+        historyProbe[MAX_PATH], clockProbe[MAX_PATH];
+    probePath[0] = csvProbe[0] = historyProbe[0] = clockProbe[0] = 0;
     char *p = GetCommandLineA();
     p = argument(p, arg);
     GetModuleFileNameA(0, gameRoot, MAX_PATH);
@@ -1697,10 +1848,11 @@ extern "C" void WINAPI WinMainCRTStartup() {
             testMode = true;
         } else if (lstrcmpA(arg, "--scenario") == 0) {
             p = argument(p, value);
-            scenario = lstrcmpA(value, "bonus") == 0      ? 1
-                       : lstrcmpA(value, "strength") == 0 ? 2
-                       : lstrcmpA(value, "round") == 0    ? 3
-                                                          : 0;
+            scenario = lstrcmpA(value, "bonus") == 0           ? 1
+                       : lstrcmpA(value, "strength") == 0      ? 2
+                       : lstrcmpA(value, "round") == 0         ? 3
+                       : lstrcmpA(value, "bonus-timeout") == 0 ? 4
+                                                               : 0;
             testMode = true;
         } else if (lstrcmpA(arg, "--interpret-csv") == 0)
             interpretCsv = true;
@@ -1710,7 +1862,10 @@ extern "C" void WINAPI WinMainCRTStartup() {
             noHistory = true;
         else if (lstrcmpA(arg, "--new-cycle") == 0)
             allowNewCycle = true;
-        else if (lstrcmpA(arg, "--history-probe") == 0) {
+        else if (lstrcmpA(arg, "--bonus-clock-probe") == 0) {
+            p = argument(p, clockProbe);
+            headless = true;
+        } else if (lstrcmpA(arg, "--history-probe") == 0) {
             p = argument(p, historyProbe);
             headless = true;
         } else if (lstrcmpA(arg, "--csv-probe") == 0) {
@@ -1739,6 +1894,8 @@ extern "C" void WINAPI WinMainCRTStartup() {
             testMode = true;
         }
     }
+    if (clockProbe[0])
+        bonusClockProbe(clockProbe, statePath);
     if (csvProbe[0]) {
         U8 result[340];
         U32 count;
@@ -1779,18 +1936,32 @@ extern "C" void WINAPI WinMainCRTStartup() {
             if (c.s[CS] == 0x4000 && c.ip == 9) {
                 bonusUiPhase = 1;
                 bonusConsonantCount = bonusVowelValid = 0;
+                resetBonusChoiceTiming();
             } else if (bonusUiPhase && c.s[CS] == 0x1000) {
                 if (c.ip == 0x4101) {
+                    bonusConsonantMs =
+                        bonusChoiceClockStarted ? timeGetTime() - bonusChoiceStart : 0;
+                    bonusChoiceClockStarted = false;
                     bonusUiPhase = 2;
                     bonusConsonantCount = 3;
                     bonusVowelValid = 0;
                 } else if (c.ip == 0x21c3) {
+                    bonusVowelMs = bonusChoiceClockStarted ? timeGetTime() - bonusChoiceStart : 0;
+                    bonusChoiceClockStarted = false;
                     bonusUiPhase = 3;
                     bonusVowelValid = 1;
                 } else if (c.ip == 0x0589)
                     bonusUiPhase = 4;
                 else if (c.ip == 0x21fd)
                     bonusUiPhase = 0;
+            }
+            if ((bonusUiPhase == 1 || bonusUiPhase == 2) && c.s[CS] == 0x1000 &&
+                (c.ip == 0x422c || c.ip == 0x4136))
+                pollBonusChoice(timeGetTime());
+            if (scenario == 4 && bonusUiPhase == 4) {
+                scenarioPoll();
+                if (stopped)
+                    break;
             }
             if (scenario == 2 && c.s[CS] == 0x1000 && c.ip == 0x0d76) {
                 scenarioPoll();

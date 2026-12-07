@@ -46,7 +46,7 @@ History read/write errors and malformed records fail closed with a diagnostic. O
 
 `--headless`, `--hidden-window`, `--timeout`, `--script`, `--state`, `--memory` and `--capture` are diagnostics. `--scenario` enables test-only in-memory control flow to reach bounded round, bonus and strength checkpoints. These changes never alter the embedded image or game files on disk. Normal launches do not enable test timeouts or scenario changes.
 
-`--cpu-probe`, `--csv-probe` and `--history-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).
+`--cpu-probe`, `--csv-probe`, `--history-probe` and `--bonus-clock-probe` exercise the same production core/parser/selection transaction through bounded fixture formats. Gameplay scenarios verify board data, hidden-letter flags, bonus choice rejection, strength oscillation, puzzle coverage, wheel phase/slot progression and Windows paint/audio initialization. The tests do not establish every original rule, complete long-session behavior, subjective audio quality or every supported operating system. See [validation](VALIDATION.md).
 
 ## Vanna animation timing
 
@@ -61,6 +61,14 @@ The Windows presentation tracks the existing bonus selectors without changing th
 Consonant/vowel counts come from the original selectors' confirmed local counts at their keyboard polling boundaries, rather than the character buffers alone: those buffers can retain stale characters after Backspace or rejected duplicate input. The native renderer draws the panels with the existing bitmap font and CGA palette into the same off-screen frame used for flicker-free presentation. Panel drawing does not alter puzzle tiles or availability RAM.
 
 The panels stay visible through the chosen-letter reveal, then clear at timed solve so the original countdown and answer-entry fields remain visible. The alphabet continues to omit given/chosen letters during solving. Bonus return and new-game/round initialization reset the presentation state. The regression scenario exercises free/duplicate rejection, consonant and vowel Backspace, both selector phases and the solve transition. Sixteen live state captures are checked pixel by pixel against the bitmap font and accepted counts; native screenshots include BONUS-GIVEN.png and BONUS-CHOSEN.png.
+
+## Bonus selection deadlines
+
+The consonant selector has 30 seconds, followed by a fresh 10 seconds for the vowel. Each visible countdown starts at the selector's first keyboard poll after its prompt is ready; the free-letter animation does not consume selection time. Backspace and rejected letters do not restart it. The counter turns red during the final five seconds. The original solve countdown still starts after the chosen-letter reveal.
+
+The Windows host uses a wrap-safe `timeGetTime()` difference because the original elapsed-tick helpers are shared and reset by other routines. It checks expiry at the original selector polling boundaries (422Ch and 4136h), where the selector's stack frame and accepted count are available. At expiry it preserves the accepted prefix and fills only missing slots: distinct consonants from BCDFGHJKMPQVWXYZ, or a vowel from AIOU. RSTLNE cannot be selected again. A completed but unconfirmed selection is simply confirmed. The host then follows each selector's normal cleanup and the original chosen-letter reveal; stale queued/cached input is discarded at the transition.
+
+`native/test_bonus_clock.py` exercises the production deadline helper in 1,295 bounded cases, including exact boundaries, partial/complete choices, random-letter constraints, stale input and 32-bit clock wrap. Two real-time game scenarios wait out both deadlines with no choices and with CD already chosen. The ordinary manual bonus scenario verifies prompt 30/10 counters, editing, no automatic choices and normal transition to solving.
 
 ## Solve-entry letter filtering
 
